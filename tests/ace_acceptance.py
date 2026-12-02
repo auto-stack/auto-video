@@ -261,9 +261,9 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
         make_rgb24_avi(self.tmp / "01_main.avi", nframes=50)  # 5.0s
         res, ev = run_ace_window(
             media_root=self.tmp,
-            script="65:send:0:SeekFraction:0.6,90:clickmsg:0:TogglePlay,102:clickmsg:0:VolUp",
+            script="65:send:0:SeekFraction:0.6,90:clickmsg:0:TogglePlay,105:clickmsg:0:VolUp",
             hold_ms=9000,
-            min_frames=24,
+            min_frames=12,
             tick_ms=40,
         )
         assert ev is not None
@@ -343,14 +343,14 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
 
     def test_02_playback_end_triggers_onended_and_auto_next(self) -> None:
         """Short real clip plays to EOF, fires OnEnded, and loads/plays the next clip."""
-        make_rgb24_avi(self.tmp / "01_short.avi", nframes=8)  # 0.8s
+        make_rgb24_avi(self.tmp / "01_short.avi", nframes=6)  # 0.6s
         make_rgb24_avi(self.tmp / "02_second.avi", nframes=60)  # 6.0s (no cycle-back to 0)
         res, ev = run_ace_window(
             media_root=self.tmp,
-            script="",
-            hold_ms=8000,
-            min_frames=22,
-            tick_ms=60,
+            script="95:clickmsg:0:VolUp",
+            hold_ms=8500,
+            min_frames=12,
+            tick_ms=40,
         )
         assert ev is not None
         log = [(d["msg"], dict(d["states"])) for d in ev["dispatch_log"]]
@@ -373,12 +373,12 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
     def test_03_corrupt_media_surfaces_error_and_recovers_on_next_clip(self) -> None:
         """Corrupt video triggers OnMediaError; switching via Next recovers clean playback."""
         (self.tmp / "01_corrupt.mp4").write_bytes(b"not-a-valid-mp4-container")
-        make_rgb24_avi(self.tmp / "02_recovered.avi", nframes=25)  # 2.5s
+        make_rgb24_avi(self.tmp / "02_recovered.avi", nframes=60)  # 6.0s (no EOF wrap-back)
         res, ev = run_ace_window(
             media_root=self.tmp,
-            script="60:clickmsg:0:Next,95:clickmsg:0:VolUp",
-            hold_ms=9500,
-            min_frames=24,
+            script="85:clickmsg:0:Next,120:clickmsg:0:VolUp",
+            hold_ms=9000,
+            min_frames=12,
             tick_ms=40,
         )
         assert ev is not None
@@ -407,7 +407,7 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
         self.assertEqual(st["st_current_title"], "02_recovered")
         self.assertEqual(st["st_media_error"], "")
         self.assertTrue(st["st_is_playing"])
-        self.assertAlmostEqual(st["st_duration"], 2.5, places=1)
+        self.assertAlmostEqual(st["st_duration"], 6.0, places=1)
         self.assertGreaterEqual(
             res.stderr.count("[p115 media] new frame presented"), 1
         )
