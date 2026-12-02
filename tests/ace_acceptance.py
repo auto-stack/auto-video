@@ -12,9 +12,11 @@ Fixed command:
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import pathlib
+import re
 import shutil
 import struct
 import subprocess
@@ -23,6 +25,9 @@ import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 APP_ENTRY = REPO_ROOT / "src" / "front" / "app.at"
+PROXY_URL_RE = re.compile(
+    r"\[ace-desktop\] media proxy for `video-player` at (http://127\.0\.0\.1:(\d+)/apps/video-player)"
+)
 
 
 def resolve_tool_bin() -> pathlib.Path:
@@ -223,7 +228,9 @@ def run_ace_window(
                     f"evidence file missing\nstderr:\n{res.stderr}"
                 )
             if ev.get("engine") != "package":
-                raise AssertionError(f"expected engine=='package', got {ev.get('engine')!r}")
+                raise AssertionError(
+                    f"expected engine=='package', got {ev.get('engine')!r}"
+                )
             if ev.get("errors"):
                 raise AssertionError(f"unexpected ACE errors: {ev['errors']!r}")
         return res, ev
@@ -236,14 +243,27 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="auto-video-media-"))
         self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
 
+    def assert_mpv_clean_teardown(self, stderr: str) -> None:
+        """Every created libmpv engine must be destroyed on window close (no leaked contexts)."""
+        created = stderr.count("[p115 media] mpv engine created")
+        dropped = stderr.count("[p115 media] mpv engine dropped (terminate_destroy)")
+        self.assertGreaterEqual(
+            created, 1, f"expected >= 1 real libmpv engine created:\n{stderr}"
+        )
+        self.assertEqual(
+            created,
+            dropped,
+            f"leaked mpv engines: created={created}, dropped={dropped}\n{stderr}",
+        )
+
     def test_01_play_seek_pause_and_close_releases_mpv(self) -> None:
-        """Real libmpv playback, duration/time uplink, SeekFraction jump, pause hold, and teardown."""
+        """Real libmpv playback, SeekFraction forward jump, mpv-confirmed pause hold, and teardown."""
         make_rgb24_avi(self.tmp / "01_main.avi", nframes=50)  # 5.0s
         res, ev = run_ace_window(
             media_root=self.tmp,
-            script="75:send:0:SeekFraction:0.6,105:clickmsg:0:TogglePlay",
-            hold_ms=9500,
-            min_frames=25,
+            script="65:send:0:SeekFraction:0.6,90:clickmsg:0:TogglePlay,102:clickmsg:0:VolUp",
+            hold_ms=9000,
+            min_frames=24,
             tick_ms=40,
         )
         assert ev is not None
@@ -256,32 +276,39 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
         self.assertEqual(st["st_status_text"], "已暂停")
         self.assertEqual(st["st_media_error"], "")
         self.assertGreaterEqual(st["st_current_time"], 2.9)
-        self.assertIn(
-            "[ace-desktop] media proxy for `video-player` at http://127.0.0.1:",
-            res.stderr,
-        )
-        self.assertIn("[p115 media] mpv engine created", res.stderr)
+        self.assertLess(st["st_current_time"], 4.8)
+        self.assertIsNotNone(PROXY_URL_RE.search(res.stderr))
         self.assertGreaterEqual(
             res.stderr.count("[p115 media] new frame presented"), 3
         )
-        # Every created libmpv engine must be destroyed on window close (zero leaked decode/audio contexts).
-        created = res.stderr.count("[p115 media] mpv engine created")
-        dropped = res.stderr.count("[p115 media] mpv engine dropped (terminate_destroy)")
-        self.assertGreaterEqual(created, 1)
-        self.assertEqual(created, dropped, f"leaked mpv engines: created={created}, dropped={dropped}")
+        self.assert_mpv_clean_teardown(res.stderr)
 
-        # Verify dispatch order: OnDuration -> SeekFraction -> real mpv OnTime >= 2.9s -> TogglePlay -> OnPlayState(false).
         log = [(d["msg"], dict(d["states"])) for d in ev["dispatch_log"]]
         msgs = [m for m, _ in log]
+        self.assertNotIn("OnEnded", msgs, "paused clip must not run to EOF")
         self.assertIn("OnDuration", msgs)
         self.assertIn("SeekFraction", msgs)
         self.assertIn("TogglePlay", msgs)
-        self.assertIn("OnPlayState", msgs)
         dur_idx = msgs.index("OnDuration")
         seek_idx = msgs.index("SeekFraction")
         pause_idx = msgs.index("TogglePlay")
         self.assertLess(dur_idx, seek_idx, f"OnDuration must precede SeekFraction: {msgs}")
         self.assertLess(seek_idx, pause_idx, f"SeekFraction must precede TogglePlay: {msgs}")
+
+        # Prove real playback began near the start (<2.5s) BEFORE SeekFraction jumped to >=2.9s.
+        pre_seek_times = [
+            float(s["st_current_time"])
+            for m, s in log[dur_idx + 1 : seek_idx]
+            if m == "OnTime"
+        ]
+        self.assertTrue(
+            pre_seek_times,
+            f"expected real pre-seek OnTime updates before SeekFraction: {msgs}",
+        )
+        self.assertTrue(
+            all(t < 2.5 for t in pre_seek_times),
+            f"pre-seek playback must still be <2.5s to prove SeekFraction jumped: {pre_seek_times}",
+        )
         post_seek_times = [
             float(s["st_current_time"])
             for m, s in log[seek_idx + 1 :]
@@ -292,10 +319,32 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
             f"expected real mpv OnTime >= 2.9s after seek, got {post_seek_times}",
         )
 
+        # Prove libmpv itself confirmed paused state AFTER TogglePlay and stopped advancing time.
+        post_pause_playstates = [
+            (idx, s)
+            for idx, (m, s) in enumerate(log[pause_idx + 1 :], start=pause_idx + 1)
+            if m == "OnPlayState" and s.get("st_is_playing") == "false"
+        ]
+        self.assertTrue(
+            post_pause_playstates,
+            f"expected OnPlayState(false) from libmpv after TogglePlay: {log[pause_idx:]}",
+        )
+        paused_confirm_idx, paused_state = post_pause_playstates[0]
+        paused_t = float(paused_state["st_current_time"])
+        after_pause_times = [
+            float(s["st_current_time"])
+            for m, s in log[paused_confirm_idx + 1 :]
+            if m == "OnTime"
+        ]
+        self.assertTrue(
+            all(abs(t - paused_t) <= 0.35 for t in after_pause_times),
+            f"playback must not keep advancing after OnPlayState(false) at {paused_t}s: {after_pause_times}",
+        )
+
     def test_02_playback_end_triggers_onended_and_auto_next(self) -> None:
-        """Short real clip plays to EOF, fires OnEnded, and auto-advances to the next clip."""
+        """Short real clip plays to EOF, fires OnEnded, and loads/plays the next clip."""
         make_rgb24_avi(self.tmp / "01_short.avi", nframes=8)  # 0.8s
-        make_rgb24_avi(self.tmp / "02_second.avi", nframes=20)  # 2.0s
+        make_rgb24_avi(self.tmp / "02_second.avi", nframes=60)  # 6.0s (no cycle-back to 0)
         res, ev = run_ace_window(
             media_root=self.tmp,
             script="",
@@ -304,41 +353,70 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
             tick_ms=60,
         )
         assert ev is not None
-        msgs = [d["msg"] for d in ev["dispatch_log"]]
+        log = [(d["msg"], dict(d["states"])) for d in ev["dispatch_log"]]
+        msgs = [m for m, _ in log]
         self.assertIn("OnDuration", msgs)
         self.assertIn("OnEnded", msgs, f"expected OnEnded in dispatch_log, got {msgs}")
-        ended_entry = next(d for d in ev["dispatch_log"] if d["msg"] == "OnEnded")
-        ended_states = dict(ended_entry["states"])
+        dur_idx = msgs.index("OnDuration")
+        ended_idx = msgs.index("OnEnded")
+        self.assertLess(dur_idx, ended_idx, f"OnDuration must precede OnEnded: {msgs}")
+        ended_states = log[ended_idx][1]
         self.assertEqual(ended_states["st_current_index"], "1")
         self.assertEqual(ended_states["st_current_title"], "02_second")
-        self.assertIn(
-            "[p115 media] mpv engine dropped (terminate_destroy)", res.stderr
-        )
+        # Confirm final state stayed on clip 2 and clip 2 began loading/playing.
+        st = states_map(ev)
+        self.assertEqual(st["st_current_index"], 1)
+        self.assertEqual(st["st_current_title"], "02_second")
+        self.assertTrue(st["st_is_playing"])
+        self.assert_mpv_clean_teardown(res.stderr)
 
-    def test_03_corrupt_media_surfaces_honest_media_error(self) -> None:
-        """Corrupt video file triggers real libmpv OnMediaError with explicit error text."""
+    def test_03_corrupt_media_surfaces_error_and_recovers_on_next_clip(self) -> None:
+        """Corrupt video triggers OnMediaError; switching via Next recovers clean playback."""
         (self.tmp / "01_corrupt.mp4").write_bytes(b"not-a-valid-mp4-container")
+        make_rgb24_avi(self.tmp / "02_recovered.avi", nframes=25)  # 2.5s
         res, ev = run_ace_window(
             media_root=self.tmp,
-            script="",
-            hold_ms=7000,
-            min_frames=14,
-            tick_ms=60,
+            script="60:clickmsg:0:Next,95:clickmsg:0:VolUp",
+            hold_ms=9500,
+            min_frames=24,
+            tick_ms=40,
         )
         assert ev is not None
-        st = states_map(ev)
-        self.assertEqual(st["st_current_title"], "01_corrupt")
-        self.assertFalse(st["st_is_playing"])
-        self.assertEqual(st["st_status_text"], "播放失败")
-        self.assertIn("无法播放该媒体", st["st_media_error"])
+        log = [(d["msg"], dict(d["states"])) for d in ev["dispatch_log"]]
+        msgs = [m for m, _ in log]
+        self.assertIn("OnMediaError", msgs, f"expected OnMediaError in dispatch_log: {msgs}")
+        err_idx = msgs.index("OnMediaError")
+        err_states = log[err_idx][1]
+        self.assertEqual(err_states["st_current_title"], "01_corrupt")
+        self.assertEqual(err_states["st_is_playing"], "false")
+        self.assertEqual(err_states["st_status_text"], "播放失败")
+        self.assertIn("无法播放该媒体", err_states["st_media_error"])
+
+        # After Next, playback recovers cleanly on 02_recovered.avi with real duration/frames.
+        self.assertIn("Next", msgs)
+        next_idx = msgs.index("Next")
+        self.assertLess(err_idx, next_idx, f"OnMediaError must precede Next: {msgs}")
+        post_next_msgs = msgs[next_idx + 1 :]
         self.assertIn(
-            "[p115 media] mpv engine dropped (terminate_destroy)", res.stderr
+            "OnDuration",
+            post_next_msgs,
+            f"expected recovered clip OnDuration after Next: {post_next_msgs}",
         )
+        st = states_map(ev)
+        self.assertEqual(st["st_current_index"], 1)
+        self.assertEqual(st["st_current_title"], "02_recovered")
+        self.assertEqual(st["st_media_error"], "")
+        self.assertTrue(st["st_is_playing"])
+        self.assertAlmostEqual(st["st_duration"], 2.5, places=1)
+        self.assertGreaterEqual(
+            res.stderr.count("[p115 media] new frame presented"), 1
+        )
+        self.assert_mpv_clean_teardown(res.stderr)
 
     def test_04_controls_volume_mute_rate_playlist_and_theme_toggle(self) -> None:
-        """Volume, mute, playback rate, Next/Prev cycling, playlist & theme toggle."""
-        make_rgb24_avi(self.tmp / "01_alpha.avi", nframes=20)
-        make_rgb24_avi(self.tmp / "02_beta.avi", nframes=20)
+        """Volume, mute, playback rate, Next cycling, playlist & theme toggle."""
+        make_rgb24_avi(self.tmp / "01_alpha.avi", nframes=60)  # 6.0s (no accidental EOF cycle)
+        make_rgb24_avi(self.tmp / "02_beta.avi", nframes=60)  # 6.0s
         res, ev = run_ace_window(
             media_root=self.tmp,
             script=(
@@ -347,11 +425,11 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
                 "4:clickmsg:0:VolDown,"
                 "5:clickmsg:0:ToggleMute,"
                 "6:clickmsg:0:RateUp,"
-                "7:clickmsg:0:Next,"
-                "8:clickmsg:0:ToggleDarkMode,"
-                "9:clickmsg:0:TogglePlaylist"
+                "7:clickmsg:0:ToggleDarkMode,"
+                "8:clickmsg:0:TogglePlaylist,"
+                "9:clickmsg:0:Next"
             ),
-            hold_ms=6000,
+            hold_ms=7500,
             min_frames=12,
             tick_ms=40,
         )
@@ -367,9 +445,7 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
         self.assertEqual(st["st_rate_label"], "1.25x")
         self.assertFalse(st["dark_mode"])
         self.assertFalse(st["st_show_playlist"])
-        self.assertIn(
-            "[p115 media] mpv engine dropped (terminate_destroy)", res.stderr
-        )
+        self.assert_mpv_clean_teardown(res.stderr)
 
     def test_05_empty_media_root_honest_empty_state(self) -> None:
         """Empty AUTO_MEDIA_ROOT shows honest empty library state without crash."""
@@ -387,17 +463,18 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
         self.assertEqual(st["st_current_title"], "媒体库为空")
         self.assertIn("媒体库为空", st["st_status_text"])
 
-    def test_06_dual_instance_state_isolation(self) -> None:
-        """Two mounted instances keep independent playback/volume/selection state."""
+    def test_06a_dual_instance_store_state_isolation(self) -> None:
+        """Two mounted package instances keep independent play/volume/mute/selection store state."""
         make_rgb24_avi(self.tmp / "01_one.avi", nframes=20)
         make_rgb24_avi(self.tmp / "02_two.avi", nframes=20)
-        res, ev = run_ace_window(
+        _, ev = run_ace_window(
             media_root=self.tmp,
             instances=2,
-            script="4:clickmsg:0:VolUp,5:clickmsg:0:Next,6:clickmsg:1:ToggleMute",
-            hold_ms=6500,
-            min_frames=16,
+            script="4:clickmsg:0:VolUp,5:clickmsg:0:Next,6:clickmsg:1:ToggleMute,7:clickmsg:1:TogglePlay",
+            hold_ms=6000,
+            min_frames=12,
             tick_ms=40,
+            with_mpv=False,
         )
         assert ev is not None
         st0 = states_map(ev, instance=0)
@@ -405,16 +482,68 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
         self.assertEqual(st0["st_volume"], 85)
         self.assertEqual(st0["st_current_index"], 1)
         self.assertFalse(st0["st_is_muted"])
+        self.assertTrue(st0["st_is_playing"])
         self.assertEqual(st1["st_volume"], 80)
         self.assertEqual(st1["st_current_index"], 0)
         self.assertTrue(st1["st_is_muted"])
-        created = res.stderr.count("[p115 media] mpv engine created")
-        dropped = res.stderr.count("[p115 media] mpv engine dropped (terminate_destroy)")
-        self.assertEqual(created, dropped, f"leaked mpv engines: created={created}, dropped={dropped}")
+        self.assertFalse(st1["st_is_playing"])
+
+    def test_06b_dual_process_real_mpv_playback_isolation(self) -> None:
+        """Two concurrent ACE windows bind distinct ephemeral media proxies and decode isolated clips."""
+        root_a = self.tmp / "a"
+        root_b = self.tmp / "b"
+        root_a.mkdir()
+        root_b.mkdir()
+        make_rgb24_avi(root_a / "01_alpha.avi", nframes=20)  # 2.0s
+        make_rgb24_avi(root_b / "01_beta.avi", nframes=30)  # 3.0s
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut_a = pool.submit(
+                run_ace_window,
+                media_root=root_a,
+                script="10:clickmsg:0:VolUp",
+                hold_ms=7500,
+                min_frames=14,
+                tick_ms=40,
+            )
+            fut_b = pool.submit(
+                run_ace_window,
+                media_root=root_b,
+                script="10:clickmsg:0:ToggleMute",
+                hold_ms=7500,
+                min_frames=14,
+                tick_ms=40,
+            )
+            res_a, ev_a = fut_a.result()
+            res_b, ev_b = fut_b.result()
+
+        assert ev_a is not None and ev_b is not None
+        m_a = PROXY_URL_RE.search(res_a.stderr)
+        m_b = PROXY_URL_RE.search(res_b.stderr)
+        self.assertIsNotNone(m_a)
+        self.assertIsNotNone(m_b)
+        assert m_a is not None and m_b is not None
+        self.assertNotEqual(
+            m_a.group(2),
+            m_b.group(2),
+            "concurrent ACE windows must bind distinct ephemeral proxy ports",
+        )
+        st_a = states_map(ev_a)
+        st_b = states_map(ev_b)
+        self.assertEqual(st_a["st_current_title"], "01_alpha")
+        self.assertAlmostEqual(st_a["st_duration"], 2.0, places=1)
+        self.assertEqual(st_a["st_volume"], 85)
+        self.assertFalse(st_a["st_is_muted"])
+        self.assertEqual(st_b["st_current_title"], "01_beta")
+        self.assertAlmostEqual(st_b["st_duration"], 3.0, places=1)
+        self.assertEqual(st_b["st_volume"], 80)
+        self.assertTrue(st_b["st_is_muted"])
+        self.assert_mpv_clean_teardown(res_a.stderr)
+        self.assert_mpv_clean_teardown(res_b.stderr)
 
     def test_07_close_late_drop_and_reopen_lifecycle(self) -> None:
         """Session close drops late input, reopens with fresh generation, and resets state."""
-        res, ev = run_ace_window(
+        _, ev = run_ace_window(
             media_root=self.tmp,
             script="1:clickmsg:0:VolUp,80:close,81:late,82:reopen",
             hold_ms=6500,
@@ -431,7 +560,6 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
         self.assertGreaterEqual(s0["late_dropped"], 1)
         self.assertFalse(s1["closed"])
         self.assertGreater(s1["generation"], s0["generation"])
-        # Pre-close VolUp raised volume to 85; reopened session resets cleanly to 80.
         vol_dispatches = [
             dict(d["states"])["st_volume"]
             for d in ev["dispatch_log"]
@@ -441,7 +569,7 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
         self.assertEqual(states_map(ev, session_idx=1)["st_volume"], 80)
 
     def test_08_legacy_vm_engine_is_refused(self) -> None:
-        """Negative check: AUTO_UI_ENGINE=vm on ACE entry must fail without fallback."""
+        """Negative check: AUTO_UI_ENGINE=vm on ACE entry must fail explicitly without fallback."""
         res, ev = run_ace_window(
             media_root=self.tmp,
             engine="vm",
@@ -451,6 +579,8 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
         )
         self.assertNotEqual(res.returncode, 0)
         self.assertIsNone(ev)
+        self.assertIn("no legacy VM fallback", res.stderr)
+        self.assertIn("AUTO_UI_ENGINE=ace|a2r|ac", res.stderr)
 
 
 if __name__ == "__main__":
