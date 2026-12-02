@@ -545,7 +545,7 @@ class VideoPlayerAceAcceptanceTests(unittest.TestCase):
         """Session close drops late input, reopens with fresh generation, and resets state."""
         _, ev = run_ace_window(
             media_root=self.tmp,
-            script="1:clickmsg:0:VolUp,80:close,81:late,82:reopen",
+            script="25:clickmsg:0:VolUp,80:close,81:late,82:reopen",
             hold_ms=6500,
             min_frames=10,
             tick_ms=20,
