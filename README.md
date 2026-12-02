@@ -29,6 +29,18 @@ AutoOS 通过 [`apps/030-video-player`](https://github.com/auto-stack/auto-os/tr
 
 已有测试随源导入；端口与平台相关测试需要按本仓配置准备运行环境。安装/启动与双端完整功能验收是不同检查项。
 
+## ACE 桌面验收（auto-os/PLAN-064 B-A20）
+
+独立窗 ACE 包面验收（真实受检回环媒体代理 + `libmpv-2.dll` 解码播放/暂停/seek/结束/错误/双实例隔离/关闭重开与资源回收 + `AUTO_UI_ENGINE=vm` 拒绝反例，零测试内隐式编译）：
+
+```sh
+AUTO_UI_TOOL_BIN=<candidate>/auto-ui-tool.exe \
+AUTO_MPV_LIB=D:/autostack/tools/mpv/libmpv-2.dll \
+python -m unittest discover -s tests -p ace_acceptance.py -v
+```
+
+桌面宿主派发由 AutoOS `apps.manifest`（`030-video-player` `"launch": "ace"`）经 `os-desktop` 实测覆核。
+
 ## 主题采纳（auto-os/PLAN-058）
 
 - `vendor/themes` 为 UI 管理渠道发布的固定版本快照（`themes` 0.2.0，内容
