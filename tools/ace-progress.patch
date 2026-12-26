@@ -1,0 +1,161 @@
+--- a/crates/auto-ui-runtime/src/ui/ace_node_desktop.rs
++++ b/crates/auto-ui-runtime/src/ui/ace_node_desktop.rs
+@@ -495,6 +495,8 @@
+ 
+ #[derive(Debug)]
+ struct QueuedMedia {
++    // Set only by the idle clock after matching the one native video source.
++    native_progress: bool,
+     path: Vec<usize>,
+     key: MediaKey,
+     generation: u64,
+@@ -521,6 +523,7 @@
+     /// A media report of a controlled element; `target` is its binding.
+     Media {
+         target: usize,
++        native_progress: bool,
+         payload: Option<AceStateValue>,
+     },
+ }
+@@ -849,6 +852,7 @@
+             input: PackageEventInput::Activation,
+             typed: None,
+             media: Some(QueuedMedia {
++                native_progress: false,
+                 path,
+                 key,
+                 generation,
+@@ -1319,6 +1323,7 @@
+                 session,
+                 instance,
+                 QueuedMedia {
++                    native_progress: false,
+                     path,
+                     key,
+                     generation,
+@@ -6174,7 +6179,9 @@
+                         (None, Some(media), payload) => frame.and_then(|frame| {
+                             media
+                                 .target(frame)
+-                                .map(|target| Taken::Media { target, payload })
++                                .map(|target| Taken::Media {
++                                    target, payload, native_progress: media.native_progress,
++                                })
+                         }),
+                         (None, None, _) => frame.and_then(|frame| {
+                             // A scripted click is checked against the events of the frame, so
+@@ -6268,8 +6275,8 @@
+             Taken::Typed { message, args } => {
+                 return self.dispatch_event(instance, &message, Some(&args));
+             }
+-            Taken::Media { target, payload } => {
+-                return match engine.dispatch_media(id, revision, target, payload) {
++            Taken::Media { target, payload, native_progress } => {
++                return match engine.dispatch_media(id, revision, target, payload, native_progress) {
+                     Ok((message, DispatchOutcome::Delivered(states))) => {
+                         self.publish_package_frame(instance, &message, states)
+                     }
+@@ -8603,6 +8610,7 @@
+             let [frame] = s.package_frames.as_slice() else { return None };
+             let (path, generation, src) = frame.native_video_time_binding()?;
+             let media = super::QueuedMedia {
++                native_progress: true,
+                 path: path.to_vec(), key: MediaKey::TimeUpdate, generation,
+             };
+             Some((s.id, media, src.to_owned()))
+@@ -8625,6 +8633,7 @@
+         pub(crate) draws: u64,
+         pub(crate) polls: u64,
+         progress: u64,
++        pub(crate) inline_progress: u64,
+         wall_s: f64,
+     }
+ 
+--- a/crates/auto-ui-runtime/src/ui/ace_package_bridge.rs
++++ b/crates/auto-ui-runtime/src/ui/ace_package_bridge.rs
+@@ -1497,6 +1497,7 @@
+         revision: u64,
+         target: usize,
+         payload: Option<AceStateValue>,
++        native_progress: bool,
+     ) -> Result<(String, DispatchOutcome), String> {
+         let frame = self.package_frame(identity).ok_or("checked view is not mounted")?;
+         if revision != frame.revision {
+@@ -1508,7 +1509,16 @@
+         }
+         let args: Vec<AceStateValue> = payload.into_iter().collect();
+         let index = self.slot(identity).expect("frame has a mounted slot");
+-        let outcome = self.dispatch_checked(index, action.node, &action.instance, &action.message, &args, action.anchor)?;
++        // Keep script, pointer, seek and ordinary widget callbacks on
++        // their usual path, even if they use the very same message name.
++        let native_progress = native_progress
++            && MediaKey::from_binding(&action.source.key) == Some(MediaKey::TimeUpdate)
++            && action.message == "OnTime"
++            && matches!(args.as_slice(), [AceStateValue::F32(t)] if t.is_finite() && *t >= 0.0);
++        let outcome = self.dispatch_checked_fixture(
++            index, action.node, &action.instance, &action.message, &args, action.anchor,
++            None, None, &[], native_progress,
++        )?;
+         Ok((action.message.clone(), outcome))
+     }
+ 
+@@ -1542,17 +1552,17 @@
+             None => ("", &[]),
+         };
+         let anchor = Span { start: self.event_anchor.start, end: self.event_anchor.start };
+-        self.dispatch_checked_fixture(index, self.entry_node, &[], message, args, anchor, None, None, patches)
++        self.dispatch_checked_fixture(index, self.entry_node, &[], message, args, anchor, None, None, patches, false)
+     }
+ 
+     fn dispatch_checked_input(&mut self, index: usize, node: usize, instance: &[usize], message: &str, args: &[AceStateValue], anchor: Span, input: Option<(&str, &str)>, record: Option<&[ComponentFieldValue]>)
+         -> Result<DispatchOutcome, String>
+     {
+-        self.dispatch_checked_fixture(index, node, instance, message, args, anchor, input, record, &[])
++        self.dispatch_checked_fixture(index, node, instance, message, args, anchor, input, record, &[], false)
+     }
+ 
+     #[allow(clippy::too_many_arguments)]
+-    fn dispatch_checked_fixture(&mut self, index: usize, node: usize, instance: &[usize], message: &str, args: &[AceStateValue], anchor: Span, input: Option<(&str, &str)>, record: Option<&[ComponentFieldValue]>, fixture_patches: &[(String, ComponentFieldValue)])
++    fn dispatch_checked_fixture(&mut self, index: usize, node: usize, instance: &[usize], message: &str, args: &[AceStateValue], anchor: Span, input: Option<(&str, &str)>, record: Option<&[ComponentFieldValue]>, fixture_patches: &[(String, ComponentFieldValue)], native_progress: bool)
+         -> Result<DispatchOutcome, String>
+     {
+         let (identity, generation) = (self.slots[index].identity.clone(), self.slots[index].generation);
+@@ -1560,7 +1570,7 @@
+         self.next_event_seq += 1;
+         self.current_event_seq = Some(seq);
+         self.event_meta.insert(seq, EventMeta { latched: self.http_work.contains_key(&index), dispatched_ms: self.elapsed_ms(), settled_ms: None });
+-        let result = self.dispatch_checked_inner(index, node, instance, message, args, anchor, input, record, fixture_patches);
++        let result = self.dispatch_checked_inner(index, node, instance, message, args, anchor, input, record, fixture_patches, native_progress);
+         self.current_event_seq = None;
+         let terminal = match &result {
+             Ok(DispatchOutcome::Delivered(_)) => EventTerminal::Ok,
+@@ -1596,7 +1606,7 @@
+     }
+ 
+     #[allow(clippy::too_many_arguments)]
+-    fn dispatch_checked_inner(&mut self, index: usize, node: usize, instance: &[usize], message: &str, args: &[AceStateValue], anchor: Span, input: Option<(&str, &str)>, record: Option<&[ComponentFieldValue]>, fixture_patches: &[(String, ComponentFieldValue)])
++    fn dispatch_checked_inner(&mut self, index: usize, node: usize, instance: &[usize], message: &str, args: &[AceStateValue], anchor: Span, input: Option<(&str, &str)>, record: Option<&[ComponentFieldValue]>, fixture_patches: &[(String, ComponentFieldValue)], native_progress: bool)
+         -> Result<DispatchOutcome, String>
+     {
+         if node == self.entry_node && self.preferences.iter().any(|binding| binding.restore == message) {
+@@ -1607,6 +1617,20 @@
+         }
+         if let Some(live) = &self.live_package {
+             let event = LiveEvent { instance, message, args, input, record, fixture_patches };
++            // Auto Video uses HTTP for library scanning. Its checked
++            // OnTime handler only updates the visible clock and progress.
++            // Reuse the local transaction to avoid spawning an HTTP owner
++            // per tick and waking the UI again on both commit and exit.
++            // Never overtake pending work or retry an already-run handler.
++            #[cfg(all(target_os = "linux", feature = "mpv-widget"))]
++            if native_progress && crate::ui::ace_node_desktop::video_controls_idle()
++                && !self.http_work.contains_key(&index)
++                && !self.pending_progress.iter().any(|(slot, _, _)| *slot == index)
++            {
++                let states = self.update_live_frame(index, event)?;
++                crate::ui::ace_node_desktop::video_clock::count(|stats| stats.inline_progress += 1);
++                return Ok(DispatchOutcome::Delivered(states));
++            }
+             if live.uses_http() {
+                 return self.start_http_update(index, event);
+             }

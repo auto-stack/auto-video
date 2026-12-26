@@ -1,0 +1,263 @@
+--- a/crates/auto-ui-runtime/src/ui/mpv/loader.rs
++++ b/crates/auto-ui-runtime/src/ui/mpv/loader.rs
+@@ -233,6 +233,7 @@
+     pub(crate) command_ret:
+         unsafe extern "C" fn(*mut c_void, *const *const c_char, *mut MpvNode) -> c_int,
+     pub(crate) free_node_contents: unsafe extern "C" fn(*mut MpvNode),
++    pub request_log_messages: unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int,
+     pub wait_event: unsafe extern "C" fn(*mut c_void, c_double) -> *mut MpvEvent,
+     pub error_string: unsafe extern "C" fn(c_int) -> *const c_char,
+     pub client_api_version: unsafe extern "C" fn() -> c_ulong,
+@@ -322,6 +323,10 @@
+                 unsafe extern "C" fn(*mut c_void, *const *const c_char, *mut MpvNode) -> c_int
+             ),
+             free_node_contents: sym!(b"mpv_free_node_contents\0", unsafe extern "C" fn(*mut MpvNode)),
++            request_log_messages: sym!(
++                b"mpv_request_log_messages\0",
++                unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int
++            ),
+             wait_event: sym!(
+                 b"mpv_wait_event\0",
+                 unsafe extern "C" fn(*mut c_void, c_double) -> *mut MpvEvent
+--- a/crates/auto-ui-runtime/src/ui/mpv/engine.rs
++++ b/crates/auto-ui-runtime/src/ui/mpv/engine.rs
+@@ -138,6 +138,7 @@
+ /// 明确只允许一个线程调用（client.h:1699），T-17 若需要跨线程搬运，
+ /// 应显式 `unsafe impl Send` 并在此处写明理由。
+ pub struct MpvEngine {
++    pub(super) vo_fatal: std::cell::Cell<bool>,
+     /// 必须比句柄活得久：符号地址由它担保。
+     api: Arc<MpvApi>,
+     handle: *mut c_void,
+@@ -183,11 +183,18 @@
+ 
+         // ② 解析 + 加载运行库；没有就是正常降级。
+-        let api = match MpvApi::resolve_and_load() {
+-            Ok(Some(api)) => Arc::new(api),
+-            Ok(None) => return Err(MpvUnavailable::NoLibrary),
+-            Err(e) => return Err(MpvUnavailable::LoadFailed(e)),
+-        };
+-        // client.h:479 把 LC_NUMERIC 列为 mpv_create 返回 NULL 的原因之一，
+-        // 提前把当前值取出来，好在失败时说得清。
++        // Keep the loaded code resident across player teardown. A worker
++        // TLS destructor may run after the last mpv handle has shut down.
++        // Only the library and function table live here, never a handle,
++        // render context, X11 connection, source or per-player state.
++        static PLAYER_API: std::sync::OnceLock<Arc<MpvApi>> = std::sync::OnceLock::new();
++        let path = super::loader::resolve_library().ok_or(MpvUnavailable::NoLibrary)?;
++        let api = match PLAYER_API.get().filter(|api| api.path() == path) {
++            Some(api) => Arc::clone(api),
++            None => {
++                let opened = Arc::new(MpvApi::load(&path).map_err(MpvUnavailable::LoadFailed)?);
++                let _ = PLAYER_API.set(Arc::clone(&opened));
++                opened
++            }
++        };
+         let api_version = api.client_api_version();
+         let sym: MpvSymbols = api.symbols;
+@@ -234,7 +235,12 @@
+             api_version & 0xFFFF
+         );
+ 
++        if options.iter().any(|&(k, v)| k == "gpu-api" && v == "vulkan") {
++            // SAFETY: the handle is initialized and the level string is static.
++            unsafe { (sym.request_log_messages)(handle, c"fatal".as_ptr()) };
++        }
+         Ok(Self {
++            vo_fatal: std::cell::Cell::new(false),
+             api,
+             handle,
+             render: None,
+@@ -265,8 +271,8 @@
+ 
+     /// 建 **SW** render context（本计划采用的唯一后端，T-15 裁定）。
+     ///
+-    /// 采用 `ADVANCED_CONTROL`：由 `mpv_render_context_update()` 驱动
+-    /// 「有没有新帧」，这是 T-15 实测的生产形状（每次 render 都是真实帧）。
++    /// This thread also makes synchronous client calls. Leave advanced
++    /// control off so shutdown cannot depend on servicing its own requests.
+     ///
+     /// **必须在 loadfile 之前调用**——否则 video 初始化会失败或退回自建窗口 VO
+     /// （render.h:111）。重复调用返回错误（一个 core 只允许 1 个 context）。
+@@ -279,18 +285,12 @@
+         }
+         let sym = self.api.symbols;
+         let mut ctx: *mut c_void = std::ptr::null_mut();
+-        let mut advanced: c_int = 1;
+         let params = ParamList::new()
+             .push(
+                 render_param::API_TYPE,
+                 render_param::API_TYPE_SW.as_ptr() as *mut c_void,
+-            )
+-            .push(
+-                render_param::ADVANCED_CONTROL,
+-                &mut advanced as *mut c_int as *mut c_void,
+             );
+-        // SAFETY: handle 是我们的且非空；params 的每个 data 都指向本函数栈上
+-        // 仍然存活的值（advanced 活到调用结束），符合「调用期间有效」的约定。
++        // SAFETY: the API_TYPE value is static and params lives across the call.
+         let rc = unsafe { (sym.render_context_create)(&mut ctx, self.handle, params.as_ptr()) };
+         if rc < 0 {
+             return Err(MpvUnavailable::RenderContextFailed {
+@@ -449,6 +449,28 @@
+         let has_playlist_ids = self.api_version >= PLAYLIST_EVENT_API;
+         if !ev.data.is_null() {
+             match ev.event_id {
++                event_id::LOG_MESSAGE => {
++                    // libmpv 0.37 can overwrite VO_INIT_FAILED with a
++                    // generic END_FILE error. Only match the specific fatal
++                    // from the player core. Never retain or print raw logs.
++                    #[repr(C)]
++                    struct LogMessage {
++                        prefix: *const c_char,
++                        level: *const c_char,
++                        text: *const c_char,
++                    }
++                    // SAFETY: non-null MPV_EVENT_LOG_MESSAGE, client.h. All
++                    // strings are read before the next mpv_wait_event call.
++                    let msg = unsafe { &*ev.data.cast::<LogMessage>() };
++                    let eq = |ptr: *const c_char, value: &[u8]| {
++                        !ptr.is_null() && unsafe { std::ffi::CStr::from_ptr(ptr) }.to_bytes().trim_ascii() == value
++                    };
++                    if eq(msg.prefix, b"cplayer") && eq(msg.level, b"fatal")
++                        && eq(msg.text, b"Error opening/initializing the selected video_out (--vo) device.")
++                    {
++                        self.vo_fatal.set(true);
++                    }
++                }
+                 event_id::START_FILE if has_playlist_ids => {
+                     // SAFETY: Since API 1.108, the START_FILE payload is one int64 playlist ID.
+                     info.playlist_entry_id = Some(unsafe { *ev.data.cast::<i64>() });
+--- a/crates/auto-ui-runtime/src/ui/mpv/contract.rs
++++ b/crates/auto-ui-runtime/src/ui/mpv/contract.rs
+@@ -144,6 +144,7 @@
+     media_error: Option<String>,
+     control_error: Option<(&'static str, String)>,
+     pending_load_error: bool,
++    pub(super) vo_init_failed: bool,
+ }
+ 
+ impl Default for MediaContract {
+@@ -186,6 +187,7 @@
+             media_error: None,
+             control_error: None,
+             pending_load_error: false,
++            vo_init_failed: false,
+         }
+     }
+ 
+@@ -262,6 +264,8 @@
+             self.media_error = None;
+             self.control_error = None;
+             self.pending_load_error = false;
++            self.vo_init_failed = false;
++            engine.vo_fatal.set(false);
+             if src.is_empty() {
+                 if had_active_source {
+                     self.generation = self.generation.wrapping_add(1);
+@@ -525,6 +529,13 @@
+         while let Some(info) = engine.wait_event(0.0) {
+             self.absorb_event(engine, &info, &mut out);
+         }
++        // Messages can be queued after the end event. Wait for a matched
++        // entry before acting, including the case where only audio opened.
++        if self.loaded_src.is_some() && (self.playback.ready || self.media_error.is_some())
++            && engine.vo_fatal.replace(false)
++        {
++            self.vo_init_failed = true;
++        }
+         if !self.playback.ready && !self.playback.ended {
+             // pause is core-wide. Remember its first value so pause/resume
+             // during loading still has a baseline once this file is ready.
+@@ -649,6 +660,10 @@
+             // STOP/QUIT/REDIRECT 是我们自己或 core 的行为：不是媒体错误，也不代表放完。
+             return;
+         }
++        // libmpv client.h. This END_FILE has already passed the playlist
++        // entry check. Never infer a GPU fault from a media error string.
++        const MPV_ERROR_VO_INIT_FAILED: i32 = -15;
++        self.vo_init_failed = info.error == MPV_ERROR_VO_INIT_FAILED;
+         // END_FILE arrives after unloading. The current path property can
+         // already refer to a different file.
+         let src = self.loaded_src.as_deref();
+--- a/crates/auto-ui-runtime/src/ui/mpv/widget.rs
++++ b/crates/auto-ui-runtime/src/ui/mpv/widget.rs
+@@ -628,6 +628,19 @@
+             let previous_source = rt.contract.applied().src.clone();
+             let previous_identity = rt.contract.applied().identity.clone();
+             let previous_generation = rt.contract.generation();
++            // Map and size the native window before loadfile can start the
++            // independent Vulkan presentation thread on another connection.
++            if let Some(surface) = &mut rt.surface {
++                if self.down.src != previous_source || self.down.identity != previous_identity {
++                    surface.new_source(&self.down.src);
++                }
++                let visible = self.down.src.as_deref().is_some_and(|src| !src.is_empty())
++                    && (rt.contract.media_error().is_none() || self.down.src != previous_source
++                        || self.down.identity != previous_identity);
++                if let Err(error) = surface.position(bounds, _viewport.scale_factor(), visible) {
++                    log::warn!("X11 video: {error}");
++                }
++            }
+             rt.contract.apply(engine, &self.down);
+             // PLAN-115：宿主控件命令——在下行之后应用，保证本帧的作者面值先落盘。
+             if let Some(host) = &self.host {
+@@ -668,11 +681,22 @@
+                 host.publish(rt.contract.host_snapshot(engine));
+             }
+             if let Some(surface) = &mut rt.surface {
+-                let visible = rt.contract.applied().src.as_deref().is_some_and(|src| !src.is_empty())
+-                    && rt.contract.media_error().is_none();
+-                if let Err(error) = surface.update(engine, bounds, _viewport.scale_factor(), visible) {
+-                    log::warn!("X11 video: {error}");
+-                }
++                if std::mem::take(&mut rt.contract.vo_init_failed) {
++                    match surface.recover_output() {
++                        Ok(Some(replacement)) => {
++                            // The failed entry has ended. Let normal apply()
++                            // issue a fresh load with the latest UI state.
++                            rt.engine = Some(replacement);
++                            rt.contract = MediaContract::new();
++                            rt.pending.clear();
++                            rt.observation = None;
++                            return;
++                        }
++                        Err(error) => eprintln!("[auto-video] VO recovery failed: {error}"),
++                        Ok(None) => {}
++                    }
++                }
++                surface.observe(engine, rt.contract.has_current_frame_source());
+                 rt.pending.extend(events);
+                 return;
+             }
+@@ -682,8 +706,7 @@
+                 return;
+             }
+             rt.pending.extend(events);
+-            // 只在这帧真有新帧可渲染时才推进（`has_new_frame` 来自
+-            // ADVANCED_CONTROL，是 T-15 实测的生产形状）。
++            // Poll frame availability even without advanced control.
+             if rt.contract.applied().identity.is_some() && !rt.contract.has_current_frame_source() {
+                 engine.discard_frame();
+                 return;
+--- a/crates/auto-ui-runtime/src/ui/ace_node_desktop.rs
++++ b/crates/auto-ui-runtime/src/ui/ace_node_desktop.rs
+@@ -6428,6 +6428,18 @@
+                 surface.publish(&states);
+             }
+         }
++        // Only the evidence export consumes progress history. Keep the
++        // live frame current without formatting and retaining an entire
++        // playlist on each second of a feature-length film.
++        #[cfg(all(target_os = "linux", feature = "mpv-widget"))]
++        if message == "OnTime" && video_controls_idle()
++            && std::env::var_os("AUTO_UI_EVIDENCE_PATH").is_none()
++        {
++            self.replace_package_frame(instance, frame);
++            return StepOutcome::Dispatched {
++                instance, msg: message.to_owned(), states: Vec::new(),
++            };
++        }
+         let states: Vec<_> = states
+             .iter()
+             .map(|(name, value)| (name.clone(), state_display(value)))

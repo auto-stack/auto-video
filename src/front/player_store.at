@@ -1,3 +1,5 @@
+use auto.json
+
 // player_store.at — 030-video-player 的全部播放状态与业务逻辑（PLAN-617 T-08）。
 //
 // 数据来源：GET /api/media/scan —— 真实递归扫描媒体根目录（crates/auto-lang/
@@ -41,9 +43,7 @@ store PlayerStore {
         // ---- 媒体队列（真实扫描结果；条目为后端 JSON 对象）----
         var playlist = []
         var groups []str = []
-        var group_count int = 0
         var item_count int = 0
-        var queue_summary str = "条目 0 · 分组 0"
 
         // ---- 当前条目（索引派生；模板只读，不在模板里取下标）----
         // 初值取 0 而不是 -1：负整数字面量作 store 字段初值时，生成器会产出
@@ -85,19 +85,19 @@ store PlayerStore {
         var root_missing bool = false
         var status_text str = "正在加载媒体库…"
 
-        // ---- 本地文件（T-09：Web 端 File API；VM 端诚实降级）----
+        // ---- 本地文件（Web 端 File API，原生端 FileDialog）----
         // local_pick_ready 由 file_picker.vue 挂载时的 ready 事件置真；
-        // VM 端该组件不渲染，此值恒 false —— 点「打开本地视频文件」得到
-        // 降级文案而不是假动作。pick_seq 是递增计数（不是布尔），连续两次
-        // 点按钮不会因值不变而丢失第二次触发。
+        // 原生端单独处理。pick_seq 递增，允许连续选择同一文件。
         var local_pick_ready bool = false
         var pick_seq int = 0
+        var picker_open bool = false
 
         // ---- 音轨可用性（AC-16b；仅 Vue 端回灌，见 viewport.at）----
         // 探针是 Chromium 专有的 webkitAudioDecodedByteCount：播放超过 1s
-        // 仍为 0 ⇒ 该文件的音轨编码（如 Dolby Digital Plus）没有浏览器解码器。
+        // 仍为 0 仅表示未解码到声音，不能据此判断音轨有无或编码。
         // 非 Chromium 探针不存在，回灌不会发生，界面不做任何声称。
         var audio_unsupported bool = false
+        var no_picture bool = false
 
         // ---- 面板显隐（放在 store 里，子组件才读得到/改得动）----
         var show_playlist bool = true
@@ -122,6 +122,11 @@ store PlayerStore {
         Next,
         Prev,
         LocalPick,
+        NoPicture(bool),
+        PickAccepted(str),
+        PickCancelled,
+        PickError(str),
+        OpenPath(str),
         LocalPickReady,
         LocalPicked(str, str),
         OnAudioTrack(bool),
@@ -170,22 +175,32 @@ store PlayerStore {
                     .groups.push(item.rel_dir)
                 }
             }
-            .group_count = .groups.len()
-            .queue_summary = "条目 " + .item_count.to_string() + " · 分组 " + .group_count.to_string()
-
             if .item_count > 0 {
                 PlayerStore.SelectIndex(0)
                 .status_text = "媒体库已就绪"
             } else {
                 .current_index = 0
                 .has_current = false
+                .current_id = ""
+                .is_playing = false
+                .seek_target = 0.0
+                .current_time = 0.0
+                .duration = 0.0
+                .current_time_str = "00:00"
+                .duration_str = "00:00"
+                .progress_pct = 0.0
+                .media_error = ""
+                .audio_unsupported = false
+                .no_picture = false
                 .current_title = "媒体库为空"
                 .current_file = ""
                 .current_dir = ""
                 .current_dir_label = ""
                 .current_size = ""
                 .current_url = ""
-                if .root_missing {
+                if .library_error != "" {
+                    .status_text = "媒体库读取失败"
+                } else if .root_missing {
                     .status_text = "媒体根目录不存在：请检查 AUTO_MEDIA_ROOT 指向的路径"
                 } else {
                     .status_text = "媒体库为空：媒体根目录下没有可播放的文件"
@@ -202,19 +217,14 @@ store PlayerStore {
         // duration/duration_str 清零，点一下已经在播的条目就会把时长永久
         // 抹掉 —— 连带 SeekPercent（前置条件 duration > 0）再也点不动。
         // 实测踩到过：点队列里当前项后，进度条整条失效。
-        // 故「同索引」只做重播（seek 回 0），不动时长与进度。
+        // 重扫可能改变索引，须按媒体令牌判断是否换片。
         .SelectIndex(i int) -> {
             if i >= 0 {
                 if i < .item_count {
-                    var same bool = false
-                    if .has_current {
-                        if i == .current_index {
-                            same = true
-                        }
-                    }
+                    let item = .playlist[i]
+                    let same bool = .has_current && item.id == .current_id
                     .current_index = i
                     .has_current = true
-                    let item = .playlist[i]
                     .current_id = item.id
                     .current_url = item.video_url
                     .current_title = item.title
@@ -230,9 +240,10 @@ store PlayerStore {
                     .current_time = 0.0
                     .current_time_str = "00:00"
                     .media_error = ""
-                    .audio_unsupported = false
                     .is_playing = true
                     if same == false {
+                        .audio_unsupported = false
+                        .no_picture = false
                         // 真换片：时长/进度作废，等新片的 loadedmetadata 回灌。
                         .duration = 0.0
                         .duration_str = "00:00"
@@ -244,7 +255,7 @@ store PlayerStore {
         }
 
         .TogglePlay -> {
-            if .has_current {
+            if .has_current && .media_error == "" {
                 .is_playing = !.is_playing
                 if .is_playing {
                     .status_text = "正在播放"
@@ -297,10 +308,12 @@ store PlayerStore {
 
         // ---- 上行回灌（<video> → 状态）----
         .OnTime(t float) -> {
-            .current_time = t
-            .current_time_str = fmt_clock(t)
-            if .duration > 0.0 {
-                .progress_pct = t / .duration * 100.0
+            if .has_current {
+                .current_time = t
+                .current_time_str = fmt_clock(t)
+                if .duration > 0.0 {
+                    .progress_pct = t / .duration * 100.0
+                }
             }
         }
 
@@ -309,18 +322,22 @@ store PlayerStore {
         .OnDuration(d float) -> {
             .duration = d
             .duration_str = fmt_clock(d)
-            .status_text = "时长 " + fmt_clock(d)
+            if .is_playing {
+                .status_text = "正在播放"
+            }
             if d > 0.0 {
                 .progress_pct = .current_time / d * 100.0
             }
         }
 
         .OnPlayState(playing bool) -> {
-            .is_playing = playing
-            if playing {
-                .status_text = "正在播放"
-            } else {
-                .status_text = "已暂停"
+            if .has_current && .media_error == "" {
+                .is_playing = playing
+                if playing {
+                    .status_text = "正在播放"
+                } else {
+                    .status_text = "已暂停"
+                }
             }
         }
 
@@ -332,9 +349,11 @@ store PlayerStore {
         }
 
         .OnMediaError(msg str) -> {
-            .media_error = msg
-            .is_playing = false
-            .status_text = "播放失败"
+            if .has_current {
+                .media_error = msg
+                .is_playing = false
+                .status_text = "播放失败"
+            }
         }
 
         // ---- 音量 / 静音 / 倍速 ----
@@ -411,23 +430,31 @@ store PlayerStore {
         }
 
         // ---- 本地文件（T-09）----
-        // ready 事件由 file_picker.vue 挂载时发来；VM 端组件不渲染，
-        // local_pick_ready 恒 false → 走诚实降级分支，不做假动作。
-        // PLAN-712 r2（收纳：VM 本地播放）：VM 分支改走 PLAN-681 原生文件
-        // 对话框（dialog_open，natives 2927；041-auto-edit 同款）——「后端无
-        // 文件选择能力」自该交付起已不成立。mpv 契约接受本地路径（contract
-        // 「本地路径与 http(s) URL 都接受」），选中即走 LocalPicked 同一
-        // 换片语义；取消（""）静默不打扰。对话框为模态阻塞形态（PLAN-681
-        // §9 F1 边界在案：父窗绑定 v1 不做）。
         .LocalPick -> {
             if .local_pick_ready {
                 .pick_seq = .pick_seq + 1
-                .status_text = "请在文件对话框中选择视频…"
             } else {
-                var p str = dialog_open("mp4, mkv, webm, mov, avi, m4v")
-                if p != "" {
-                    PlayerStore.LocalPicked(p, file_basename(p))
-                }
+                .picker_open = true
+            }
+        }
+
+        .PickAccepted(files str) -> {
+            .picker_open = false
+            let p str = json.parse(files).files[0].path
+            PlayerStore.OpenPath(p)
+        }
+
+        .PickCancelled -> {
+            .picker_open = false
+        }
+
+        .PickError(value str) -> {
+            .status_text = json.parse(value).message
+        }
+
+        .OpenPath(p str) -> {
+            if p != "" {
+                PlayerStore.LocalPicked(p, file_basename(p))
             }
         }
 
@@ -455,18 +482,17 @@ store PlayerStore {
             .progress_pct = 0.0
             .media_error = ""
             .audio_unsupported = false
+            .no_picture = false
             .is_playing = true
             .status_text = "正在播放 " + name
         }
 
-        // ---- 音轨可用性回灌（AC-16b，仅 Vue/Chromium 会发）----
-        // false = 播放超过 1s 仍解不出任何音频字节 ⇒ 界面明确标注
-        // 「音轨不受支持」，不假装有声；true 什么都不用做（无声不标）。
         .OnAudioTrack(ok bool) -> {
-            if ok == false {
-                .audio_unsupported = true
-                .status_text = "画面可播，但音轨不受支持（如 Dolby Digital Plus 无浏览器解码器）"
-            }
+            .audio_unsupported = !ok
+        }
+
+        .NoPicture(missing bool) -> {
+            .no_picture = missing
         }
 
         .TogglePlaylist -> {

@@ -1,0 +1,213 @@
+--- a/crates/auto-ui-runtime/src/ui/ace_node_desktop.rs
++++ b/crates/auto-ui-runtime/src/ui/ace_node_desktop.rs
+@@ -57,7 +57,7 @@
+ };
+ use ace_core::source::packages::PackageModuleInput;
+ 
+-mod design;
++pub(super) mod design;
+ mod package_images;
+ mod package_view;
+ pub(super) mod prepared_routes;
+@@ -4611,7 +4611,7 @@
+                 return prepared_routes::restore(app_at, instances, &rewrite_probe, &modules, &back_files);
+             }
+             if let Some(dir) = cache_dir.filter(|_| !guest_active) {
+-                if let Some((restored, backend)) = super::ace_package_bridge::cache::try_restore_app_fast_at(
++                if let Some((restored, backend, design)) = super::ace_package_bridge::cache::try_restore_app_fast_at(
+                     dir,
+                     app_at,
+                     &rewrite_probe,
+@@ -4624,6 +4624,9 @@
+                         restored,
+                     );
+                     let mut bridge = Self::from_package_engine(engine, node, "app::app", instances, None)?;
++                    if let Some(selector) = design {
++                        bridge.design = design::BoundDesign::bind(app_at, selector)?;
++                    }
+                     Self::attach_app_backend(&mut bridge, backend)?;
+                     return Ok(bridge);
+                 }
+@@ -4658,6 +4661,7 @@
+                                 &modules,
+                                 &back_files,
+                                 &watched_paths,
++                                bridge.design.as_ref().map(|design| design.selector.clone()),
+                             );
+                         }
+                     }
+@@ -4852,9 +4856,15 @@
+         let node = candidates
+             .first()
+             .ok_or_else(|| "no AGE node candidate in the entry module".to_string())?;
++        let design = match paths.get(entry) {
++            Some(path) => design::BoundDesign::load(&path.to_string_lossy(), &node.design)?,
++            None => None,
++        };
+         // A desktop session admits only the page it is about to mount.
+         let Some(table) = RouteTable::from_root(node, &units, unit, false)? else {
+-            return Self::load_package_leaf_in(units, entry, instances, cache_dir);
++            let mut bridge = Self::load_package_leaf_in(units, entry, instances, cache_dir)?;
++            bridge.design = design;
++            return Ok(bridge);
+         };
+         let candidates = route_candidates(unit, &units)?;
+         let node = candidates
+@@ -4875,6 +4885,7 @@
+             )?;
+         }
+         let mut bridge = Self::load_package_leaf_in(shell_units, entry, instances, cache_dir)?;
++        bridge.design = design;
+         let links = if bridge.uses_checked_package_view_projection() {
+             Vec::new()
+         } else {
+@@ -8916,9 +8927,18 @@
+                 *slot = Some(std::time::Instant::now());
+             }
+         }
++        let Some(shell) = current_session(host_frame) else {
++            return View::col()
++                .padding(30)
++                .child(View::text("ace-node-desktop: no session"))
++                .build();
++        };
+         let mounted = with_bridge(|bridge| {
+-            // Select on the rendering thread before resolving any semantic classes.
+-            if let (Some(design), Some(states)) = (&bridge.design, bridge.last_states.first()) {
++            // Resolve the theme from the same frame as the rendered widgets.
++            // Checked packages do not maintain the component's last_states.
++            let states = shell.package_frames.first().map(|frame| frame.model_values())
++                .or_else(|| bridge.last_states.first().map(Vec::as_slice));
++            if let (Some(design), Some(states)) = (&bridge.design, states) {
+                 if let Err(error) = design.publish(states) {
+                     if bridge.errors.last() != Some(&error) {
+                         bridge.errors.push(error);
+@@ -8934,12 +8954,6 @@
+             })
+         })
+         .flatten();
+-        let Some(shell) = current_session(host_frame) else {
+-            return View::col()
+-                .padding(30)
+-                .child(View::text("ace-node-desktop: no session"))
+-                .build();
+-        };
+         let mut dialogs = Vec::new();
+         let outlet = mounted.map(|(after, page_id, diagnostic)| {
+             let page = page_id.and_then(|id| {
+--- a/crates/auto-ui-runtime/src/ui/ace_node_desktop/design.rs
++++ b/crates/auto-ui-runtime/src/ui/ace_node_desktop/design.rs
+@@ -11,6 +11,12 @@
+ 
+ pub(super) struct BoundDesign {
+     package: VerifiedThemePackage,
++    pub(super) selector: DesignSelector,
++}
++
++// The app fast path can cache the field bindings, never the verified catalog.
++#[derive(Clone, serde::Serialize, serde::Deserialize)]
++pub(in crate::ui) struct DesignSelector {
+     family: String,
+     condition: String,
+     when_true: bool,
+@@ -46,7 +52,11 @@
+         ) else {
+             return Ok(None);
+         };
+-        let Some(root) = Path::new(path)
++        Self::bind(Path::new(path), DesignSelector { family, condition, when_true, when_false })
++    }
++
++    pub(super) fn bind(path: &Path, selector: DesignSelector) -> Result<Option<Self>, String> {
++        let Some(root) = path
+             .ancestors()
+             .find(|p| p.join("pac.at").is_file())
+         else {
+@@ -63,26 +73,20 @@
+         }
+         let package = verify_theme_package(&dir, &crate::ui::theme_policy::OFFICIAL_PACKAGE)
+             .map_err(|e| format!("ace.desktop.design: {e}"))?;
+-        Ok(Some(Self {
+-            package,
+-            family,
+-            condition,
+-            when_true,
+-            when_false,
+-        }))
++        Ok(Some(Self { package, selector }))
+     }
+ 
+     pub(super) fn publish(&self, states: &[(String, AceStateValue)]) -> Result<(), String> {
+         let field = |key: &str| states.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+         let (Some(AceStateValue::Str(name)), Some(AceStateValue::Bool(value))) =
+-            (field(&self.family), field(&self.condition))
++            (field(&self.selector.family), field(&self.selector.condition))
+         else {
+             return Err("ace.desktop.design: expected a string family and boolean mode".into());
+         };
+         let dark = if *value {
+-            self.when_true
++            self.selector.when_true
+         } else {
+-            self.when_false
++            self.selector.when_false
+         };
+         let mode = if dark { "dark" } else { "light" };
+         let tree = self
+--- a/crates/auto-ui-runtime/src/ui/ace_package_bridge/cache.rs
++++ b/crates/auto-ui-runtime/src/ui/ace_package_bridge/cache.rs
+@@ -31,7 +31,7 @@
+ use super::RootNodeMeta;
+ 
+ const BRIDGE_CACHE_VERSION: &str = "au-bridge/v1";
+-const APP_FAST_CACHE_VERSION: &str = "au-app-fast/v1";
++const APP_FAST_CACHE_VERSION: &str = "au-app-fast/v2";
+ 
+ thread_local! {
+     static APP_READ_WATCHER: RefCell<Option<BTreeSet<PathBuf>>> = const { RefCell::new(None) };
+@@ -1026,8 +1026,11 @@
+     }
+ }
+ 
++use crate::ui::ace_node_desktop::design::DesignSelector;
++
+ #[derive(Serialize, Deserialize)]
+ struct AppFastManifest {
++    design: Option<DesignSelector>,
+     format_version: String,
+     entry: String,
+     pkg_key: String,
+@@ -1085,7 +1088,7 @@
+     rewrite_probe: &str,
+     front_modules: &[PathBuf],
+     back_files: &[PathBuf],
+-) -> Option<(RestoredBridge, Option<PathBuf>)> {
++) -> Option<(RestoredBridge, Option<PathBuf>, Option<DesignSelector>)> {
+     let total_start = Instant::now();
+     let manifest_path = app_fast_manifest_path(dir, app_at, rewrite_probe);
+     let bytes = std::fs::read(&manifest_path).ok()?;
+@@ -1128,7 +1131,7 @@
+         );
+     }
+     let backend = manifest.backend_entry.map(PathBuf::from);
+-    Some((restored, backend))
++    Some((restored, backend, manifest.design))
+ }
+ 
+ #[allow(clippy::too_many_arguments)]
+@@ -1142,6 +1145,7 @@
+     front_modules: &[PathBuf],
+     back_files: &[PathBuf],
+     watched_paths: &BTreeSet<PathBuf>,
++    design: Option<DesignSelector>,
+ ) {
+     let mut all_paths: BTreeSet<PathBuf> = watched_paths.clone();
+     all_paths.insert(std::fs::canonicalize(app_at).unwrap_or_else(|_| app_at.to_path_buf()));
+@@ -1170,6 +1174,7 @@
+     }
+ 
+     let manifest = AppFastManifest {
++        design,
+         format_version: APP_FAST_CACHE_VERSION.to_owned(),
+         entry: entry.to_owned(),
+         pkg_key: pkg_key.to_owned(),

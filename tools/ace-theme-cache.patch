@@ -1,0 +1,133 @@
+--- a/crates/auto-ui-compiler/src/style/theme/mod.rs
++++ b/crates/auto-ui-compiler/src/style/theme/mod.rs
+@@ -583,6 +583,38 @@
+     })
+ }
+ 
++// A tree lookup clones and composes the full mode tree. Reuse just the
++// requested colors for one active revision per UI thread. Scope IDs are
++// unique across mounts, including scopes whose revisions happen to match.
++// TokenName is a closed set, so this never grows with frames or media.
++#[derive(Default)]
++struct SemanticPalette {
++    key: (u64, u32, bool),
++    values: Vec<(registry::TokenName, Option<(u8, u8, u8)>)>,
++}
++
++thread_local! {
++    static PALETTE: std::cell::RefCell<SemanticPalette> =
++        std::cell::RefCell::new(SemanticPalette::default());
++}
++
++fn cached_theme_rgb(token: registry::TokenName, is_dark: bool) -> Option<(u8, u8, u8)> {
++    let key = (theme_scope_identity(), theme_epoch(), is_dark);
++    PALETTE.with(|palette| {
++        let mut palette = palette.borrow_mut();
++        if palette.key != key {
++            palette.values.clear();
++            palette.key = key;
++        }
++        if let Some((_, value)) = palette.values.iter().find(|(name, _)| *name == token) {
++            return *value;
++        }
++        let value = active_theme_rgb(token, is_dark);
++        palette.values.push((token, value));
++        value
++    })
++}
++
+ /// Resolve a semantic color to RGB, considering dark mode and accent.
+ /// PLAN-593 V2：静态语义色查 registry（stella 单源），零字面 RGB 臂。
+ pub fn resolve_semantic_rgb(color: &Color) -> Option<(u8, u8, u8)> {
+@@ -596,26 +628,16 @@
+         let l_adjusted = if is_dark { (l + 10).min(85) } else { l };
+         return Some(hsl_to_rgb(h, s, l_adjusted));
+     }
+-    let token = color_token(color)?;
+-    if let Some(s) = current_scope() {
+-        return s.resolve_rgb(token, is_dark);
+-    }
+-    active_theme().resolve(token, is_dark)
++    // Primary depends on the independent accent setting and stays uncached.
++    cached_theme_rgb(color_token(color)?, is_dark)
+ }
+ 
+ /// Plan 411 P2-A④: vue `border-border` 语义色(shadcn --border 变量)——
+ /// PLAN-593 V2：值改查 registry（stella 表），零字面 RGB。
+ /// （历史校准记录：Plan 518 暖灰 light #e3ddd1 / 蓝黑 dark #283146。）
+ pub fn resolve_border_rgb() -> (u8, u8, u8) {
+-    let is_dark = dark_mode();
+-    if let Some(s) = current_scope() {
+-        return s
+-            .resolve_rgb(registry::TokenName::Border, is_dark)
+-            .expect("活动主题 Border 槽：本 scope family 必须可解析 Border");
+-    }
+-    active_theme()
+-        .resolve(registry::TokenName::Border, is_dark)
+-        .expect("活动主题 Border 槽：builtin 由 themes_core_complete 钉死；composed 含基座全表")
++    cached_theme_rgb(registry::TokenName::Border, dark_mode())
++        .expect("活动主题 Border 槽：当前主题必须可解析 Border")
+ }
+ 
+ /// PLAN-132：键盘焦点环颜色——registry 的 `ring` 令牌，与 Vue `--ring`
+@@ -632,6 +654,60 @@
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn palette_isolated_by_scope_revision_and_mode() {
++        use crate::design_tokens::theme_tree::{ThemeTree, Tree};
++        let tree = |color: &str| ThemeTree {
++            name: "Auto".into(),
++            raw: Tree::Object(vec![(
++                "tokens".into(),
++                Tree::Object(vec![(
++                    "colors".into(),
++                    Tree::Object(vec![("border".into(), Tree::Str(color.into()))]),
++                )]),
++            )]),
++        };
++        let first = ThemeScope::capture();
++        let second = ThemeScope::capture();
++        first.set_family(ActiveSpec::Tree(tree("#010203")));
++        second.set_family(ActiveSpec::Tree(tree("#040506")));
++        assert_eq!(first.revision(), second.revision());
++        let _first = install_theme_scope(first);
++        assert_eq!(resolve_border_rgb(), (1, 2, 3));
++        assert_eq!(rgb(Color::Border), (1, 2, 3));
++        PALETTE.with(|cache| assert_eq!(cache.borrow().values.len(), 1));
++        {
++            let _second = install_theme_scope(second);
++            assert_eq!(resolve_border_rgb(), (4, 5, 6));
++        }
++        assert_eq!(resolve_border_rgb(), (1, 2, 3));
++        assert!(publish_design_candidate(Some(ThemeCandidate::Tree(tree("#070809"))), None).unwrap());
++        assert_eq!(rgb(Color::Border), (7, 8, 9));
++        assert_eq!(resolve_semantic_rgb(&Color::Background), None);
++        assert!(set_theme("zinc"));
++        for dark in [false, true, false] {
++            set_dark_mode(dark);
++            assert_eq!(
++                resolve_semantic_rgb(&Color::Background),
++                active_theme_rgb(registry::TokenName::Background, dark)
++            );
++        }
++    }
++
++    #[test]
++    fn palette_does_not_capture_accent() {
++        let previous = accent_name();
++        let epoch = theme_epoch();
++        set_accent_name("indigo");
++        let indigo = rgb(Color::Primary);
++        set_accent_name("coral");
++        let coral = rgb(Color::Primary);
++        set_accent_name(&previous);
++        assert_eq!(theme_epoch(), epoch);
++        assert_ne!(indigo, coral);
++        assert_eq!(resolve_border_rgb(), rgb(Color::Border));
++    }
++
+     /// Plan 672 条目 6 继承链: "system" 预设全链路——env 校验通过且原样
+     /// 透传；resolver 脚本含 matchMedia/实时跟随/回填三要素。
+     #[test]

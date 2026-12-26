@@ -15,8 +15,8 @@
 - **pac 声明**：`dep themes { path: "vendor/themes" }`；原显式
   `theme: "dark"` 键**退役** = **follow 宿主**（宿主策略完整快照 >
   本 design 默认 > legacy 回退）。品牌 accent（indigo）保留豁免。
-- **源内导入**：`use themes.themes: Auto`（031/C-11 注册链）。
-- **design 默认**：`theme: "Auto"` + dark_mode 位派生 mode（默认 true=
+- **源内导入**：`use themes.themes: Auto, Solarized`（031/C-11 注册链）。
+- **design 默认**：`theme: .theme_name`（默认 Auto） + dark_mode 位派生 mode（默认 true=
   暗色，与原 pac theme:"dark" 的独立默认一致）；顶栏主题按钮
   ToggleDarkMode 翻转链原样（Plan 409 根件魔法变量契约，变量名勿改）；
   env/宿主链沿 Plan 458/615 播种机制。
@@ -29,37 +29,10 @@
 - §2.2 视觉语言不变量（发丝线扁平、无卡片阴影渐变）由主题 token 承载，
   不引入新装饰面；诚实降级契约（无假标题/假时长/假分辨率字面量）保持。
 
-## 验证与测试设施（主检出链工具链：auto-man main 构建内嵌 lang main/ui main；本产品 VM 轨在该线为绿）
+## Linux 与 Web 验证
 
-- `tests/test_058_theme.py`（本批新增反控，两腿×单 boot 序）：
-  - **腿 A 显式覆盖轨**：`AUTO_UI_THEME=dark` → 队列面板像素逐位
-    `#0f0f12`（Auto dark `card` 官方 token）、dark_mode 状态 true。
-  - **腿 B OS 跟随轨**：env 未设 → OS 系统主题播种（本机浅色）→
-    面板像素 `#ffffff`（Auto light `card` token）。
-  - 诚实降级不变量：Plan-542 已否决常量（00:45/BigBuckBunny/1080P/
-    H.264）零出现；证据目录 `plan-artifacts/plan-058/auto-os/video/`。
-- `tests/vm-smoke.mjs` 原样保留：**ALL PASS**（诚实降级 A-F 全绿，
-  本批采纳后复跑 exit 0）。
-
-## 具名预存红（A/B 两臂同证，非本批引入；预存源 b6efa4e）
-
-1. **media-capability 后端生成红**（阻塞真实 scan/播放腿与
-   `tests/smoke.spec.ts`）：`auto service --server rust` 与 boot 期后端
-   拉起均报 `backend Cargo.toml missing under rust-workspace\
-   auto-video-db65e00f-back (generate_api reported success?)`——
-   media_root 能力臂（无 src/back/api.at 形态，PLAN-617 T-11 承诺面）
-   在冻结线（man 2bbd954+lang 2f558fc93 组树）与主检出线（lang main
-   ffc59e505）两臂同样失败；photo 能力臂（photos 17833）同机制正常。
-   **owner=auto-lang 后端生成（media 能力臂）**；关闭条件=该臂生成完整
-   工作区 + 本产品真实 scan/播放门（smoke.spec.ts）绿。届时由 owner
-   或后继批按 918 规则补验，本批不削减该承诺、不以空视图代 PASS。
-2. **冻结线子模块 dep-style 导入解析红**（VM 轨）：`playlist.at:124`
-   `caption_text`（`use stylekit.styles:` 子件导入）在冻结线
-   plan-446 C1 fatal；主检出线正常 boot（ok=true）。**owner=auto-lang
-   解析线**；本批门跑主检出线，冻结线兼容由 lang 线 owner 处置。
-
-## 运行 env
-
-- VM 轨：`AUTO_BIN`=主检出链 auto.exe、`AUTOUI_MCP_PORT` 钉定；
-  受管媒体根 `AUTO_MEDIA_ROOT`=plan-artifacts 夹具（不触用户 E 盘——
-  该根当前仅经后端消费，后端 hold 期间 VM 为诚实空态）。
+- 桌面使用 `tools/build_linux.py` 编译的 ACE。AutoUI 工作树基于 `5245b313`，其多组件加载流程会跳过根组件 design。仓库内的 `tools/ace-package-theme.patch` 在加载和缓存恢复时绑定主题选择字段，按当前组件帧发布主题候选，并继续校验官方主题包。缓存只保存选择字段，格式升为 v2。未改动外部源码或主题快照。
+- `python3 tests/linux_desktop.py -v` 通过真实启动器打开中文路径，在播放时切换 Auto 明暗，核对队列空白处由 `#0f0f12` 变为 `#ffffff`、视频两侧黑边保持黑色、时间继续前进。独立启动支持 `AUTO_UI_THEME=light`。没有显式设置时应用默认深色。
+- 在隔离副本内把初始族设为 Solarized，去除变化的媒体代理端口，分别验证首次构建和缓存命中。两次面板色均从 `#073642` 变为 `#eee8d5`。应用没有另设主题族选择菜单。真实 AutoOS 会话里的策略投递、切换和跨进程联动尚待验证。
+- Web 端由根组件持有 `theme_name`、`dark_mode` 和 `accent_color`。Playwright 核对顶栏背景明暗变化、黑色画布、媒体地址和进度。新增 `src/back/api.at` 后当前工具链能生成实际 Rust 媒体服务，已通过真实扫描与播放测试。
+- 以前的 Windows VM 验证记录见 `tests/test_058_theme.py` 与 `tests/vm-smoke.mjs`。本次以 Linux ACE 和 Chromium 为准，未复验旧 VM 工具链。

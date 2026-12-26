@@ -1,0 +1,135 @@
+--- a/crates/auto-ui-runtime/Cargo.toml
++++ b/crates/auto-ui-runtime/Cargo.toml
+@@ -96,6 +96,7 @@
+ doc-surface = ["dep:wry"]
+ 
+ [dependencies]
++x11rb = { version = "0.13.2", features = ["shape"] }
+ # PLAN-1320 Wave 2B: cut over from legacy auto-lang-core / auto-parser-api to neutral crates + auto-ui-dialect.
+ auto-ace-config = { path = "../../../auto-lang/crates/auto-ace-config" }
+ auto-api-contract = { path = "../../../auto-lang/crates/auto-api-contract" }
+@@ -190,7 +191,6 @@
+     "svg",
+     "advanced",
+     "canvas",
+-    "unconditional-rendering",
+ ] }
+ iced_widget = { version = "0.14" }
+ iced_futures = { version = "0.14" }
+--- a/crates/auto-ui-runtime/src/ui/mpv/widget.rs
++++ b/crates/auto-ui-runtime/src/ui/mpv/widget.rs
+@@ -85,8 +85,13 @@
+ // ───────────────────────── 线程本地运行时（非 Send 的 mpv 引擎的家） ─────────────────────────
+ 
+ /// 一个 video widget 的播放运行时。
++#[path = "gpu_surface.rs"]
++pub(crate) mod gpu_surface;
++
+ struct VideoRuntime {
+     engine: Option<MpvEngine>,
++    // Drop the mpv handle before the X11 connection.
++    surface: Option<gpu_surface::Surface>,
+     contract: MediaContract,
+     /// 不可用原因（缺库/初始化失败）。`Some` 时 widget 不绘制，
+     /// 由上层渲染诚实降级面板（AC-10/AC-11）。
+@@ -99,6 +104,21 @@
+ impl VideoRuntime {
+     fn new() -> Self {
+         let probe = crate::ui::sched_diag::media_diag();
++        if std::env::var("AUTO_VIDEO_RENDERER").as_deref() == Ok("gpu-next") {
++            match gpu_surface::Surface::open() {
++                Ok((engine, surface)) => {
++                    return Self {
++                        engine: Some(engine),
++                        surface: Some(surface),
++                        contract: MediaContract::new(),
++                        unavailable: None,
++                        pending: Vec::new(),
++                        observation: None,
++                    };
++                }
++                Err(error) => eprintln!("[auto-video] X11 unavailable, using embedded texture: {error}"),
++            }
++        }
+         match MpvEngine::new() {
+             Ok(mut engine) => {
+                 // **render context 必须在这里就建**（在第一次 `apply` 触发
+@@ -113,6 +133,7 @@
+                 if let Err(e) = engine.create_sw_render_context() {
+                     return Self {
+                         engine: None,
++                        surface: None,
+                         contract: MediaContract::new(),
+                         unavailable: Some(format!("建 SW render context 失败：{e}")),
+                         pending: Vec::new(),
+@@ -121,6 +142,7 @@
+                 }
+                 Self {
+                     engine: Some(engine),
++                    surface: None,
+                     contract: MediaContract::new(),
+                     unavailable: None,
+                     pending: Vec::new(),
+@@ -133,6 +155,7 @@
+                 }
+                 Self {
+                 engine: None,
++                surface: None,
+                 contract: MediaContract::new(),
+                 unavailable: Some("本后端没有 libmpv（未安装运行库），暂无视频解码能力".into()),
+                 pending: Vec::new(),
+@@ -144,6 +167,7 @@
+                 }
+                 Self {
+                 engine: None,
++                surface: None,
+                 contract: MediaContract::new(),
+                 unavailable: Some(format!("libmpv 不可用：{e}")),
+                 pending: Vec::new(),
+@@ -595,6 +619,15 @@
+             rt.observation = rt.contract.applied().identity.as_ref().map(|_| rt.contract.observation(engine));
+             if let Some(host) = &self.host {
+                 host.publish(rt.contract.host_snapshot(engine));
++            }
++            if let Some(surface) = &mut rt.surface {
++                let visible = rt.contract.applied().src.as_deref().is_some_and(|src| !src.is_empty())
++                    && rt.contract.media_error().is_none();
++                if let Err(error) = surface.update(engine, bounds, _viewport.scale_factor(), visible) {
++                    log::warn!("X11 video: {error}");
++                }
++                rt.pending.extend(events);
++                return;
+             }
+             if rt.contract.applied().src.as_deref() == Some("") {
+                 engine.discard_frame();
+@@ -911,6 +944,7 @@
+     fn runtime_without_engine() -> VideoRuntime {
+         VideoRuntime {
+             engine: None,
++            surface: None,
+             contract: MediaContract::new(),
+             unavailable: None,
+             pending: Vec::new(),
+--- a/crates/auto-ui-runtime/src/ui/ace_node_desktop.rs
++++ b/crates/auto-ui-runtime/src/ui/ace_node_desktop.rs
+@@ -8775,6 +8775,10 @@
+     fn tick_interval_ms(&self) -> Option<u32> {
+         #[cfg(target_os = "linux")]
+         let default_ms = 16;
++        // An embedded mpv window presents on its own clock. Limit redraws
++        // of the surrounding ACE controls, but preserve explicit overrides.
++        #[cfg(all(target_os = "linux", feature = "mpv-widget"))]
++        let default_ms = if crate::ui::mpv::widget::gpu_surface::ACTIVE.get() { 50 } else { default_ms };
+         #[cfg(not(target_os = "linux"))]
+         let default_ms = 20;
+         Some(tick_interval_override_ms().unwrap_or(default_ms))
+@@ -8959,6 +8963,9 @@
+         let routed = outlet.is_some();
+         let _ = shell.package_frames.as_slice();
+         let content = render_host_frame(shell, outlet, routed, &mut dialogs);
++        // A native child would otherwise be stacked over the file picker.
++        #[cfg(all(target_os = "linux", feature = "mpv-widget"))]
++        crate::ui::mpv::widget::gpu_surface::MODAL.set(!dialogs.is_empty());
+         // PLAN-132（AC-09）：独立窗口的根画布默认覆盖整个客户区——宿主不再
+         // 外加留边（页面自带内边距照常生效），主题背景由根画布铺满。
+         // 模态弹层是同一棵树的子节点，遮罩按窗口客户区绘制（见 `iced::popover`）。

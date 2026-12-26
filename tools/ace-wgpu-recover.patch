@@ -1,0 +1,204 @@
+--- a/crates/patches/iced_wgpu/src/window/compositor.rs
++++ b/crates/patches/iced_wgpu/src/window/compositor.rs
+@@ -338,8 +338,62 @@
+     }
+ }
+ 
++// The private Linux player can race X11 surface initialization or a resize.
++// Keep the window alive while a failed swapchain is dropped and recreated.
++// Only publish a surface once native wgpu has confirmed configuration.
++#[cfg(target_os = "linux")]
++pub struct LinuxSurface {
++    ready: Option<wgpu::Surface<'static>>,
++    window: std::sync::Arc<dyn compositor::Window>,
++}
++
++#[cfg(target_os = "linux")]
++impl LinuxSurface {
++    fn configure(
++        &mut self,
++        instance: &wgpu::Instance,
++        device: &wgpu::Device,
++        config: &wgpu::SurfaceConfiguration,
++    ) -> Result<(), String> {
++        use futures::FutureExt;
++        use wgpu::ErrorFilter;
++
++        let raw = match self.ready.take() {
++            Some(raw) => raw,
++            None => instance
++                .create_surface(self.window.clone())
++                .map_err(|error| format!("create: {error}"))?,
++        };
++        // Surface::configure returns () even when the underlying call fails.
++        // Capture all scopes before the global handler logs and ignores an error.
++        let filters = [ErrorFilter::OutOfMemory, ErrorFilter::Internal, ErrorFilter::Validation];
++        for filter in filters {
++            device.push_error_scope(filter);
++        }
++        raw.configure(device, config);
++        let mut failure = None;
++        for _ in 0..filters.len() {
++            // wgpu-core 27 resolves pop_error_scope synchronously on native.
++            // Fail closed if this changes, and always balance every push.
++            match device.pop_error_scope().now_or_never() {
++                Some(None) => {}
++                Some(Some(error)) => failure = Some(error.to_string()),
++                None => failure = Some("unresolved surface configuration".into()),
++            }
++        }
++        if let Some(error) = failure {
++            return Err(error);
++        }
++        self.ready = Some(raw);
++        Ok(())
++    }
++}
++
+ impl graphics::Compositor for Compositor {
+     type Renderer = Renderer;
++    #[cfg(target_os = "linux")]
++    type Surface = LinuxSurface;
++    #[cfg(not(target_os = "linux"))]
+     type Surface = wgpu::Surface<'static>;
+ 
+     async fn with_backend(
+@@ -383,15 +437,23 @@
+         )
+     }
+ 
+     fn create_surface<W: compositor::Window>(
+         &mut self,
+         window: W,
+         width: u32,
+         height: u32,
+     ) -> Self::Surface {
++        #[cfg(target_os = "linux")]
++        let owner = crate::window::register_player_window(window);
+         if std::env::var_os("AUTO_OS_RQ_TRACE").is_some() {
+             eprintln!("[desktop-rq] creating output {width}x{height}");
+         }
++        #[cfg(target_os = "linux")]
++        let mut surface = LinuxSurface {
++            ready: None,
++            window: owner,
++        };
++        #[cfg(not(target_os = "linux"))]
+         let mut surface = self
+             .instance
+             .create_surface(window)
+@@ -411,19 +473,41 @@
+         height: u32,
+     ) {
+         DESKTOP_REDRAW.with(|hint| hint.set(None));
+-        surface.configure(
+-            &self.engine.device,
+-            &wgpu::SurfaceConfiguration {
+-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+-                format: self.format,
+-                present_mode: self.settings.present_mode,
+-                width,
+-                height,
+-                alpha_mode: self.alpha_mode,
+-                view_formats: vec![],
+-                desired_maximum_frame_latency: 1,
+-            },
+-        );
++        let config = wgpu::SurfaceConfiguration {
++            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
++            format: self.format,
++            present_mode: self.settings.present_mode,
++            width,
++            height,
++            alpha_mode: self.alpha_mode,
++            view_formats: vec![],
++            desired_maximum_frame_latency: 1,
++        };
++        #[cfg(not(target_os = "linux"))]
++        surface.configure(&self.engine.device, &config);
++        #[cfg(target_os = "linux")]
++        {
++            if width == 0 || height == 0 {
++                surface.ready = None;
++                return;
++            }
++            for (attempt, wait_ms) in [0, 30, 120].into_iter().enumerate() {
++                if wait_ms > 0 {
++                    std::thread::sleep(std::time::Duration::from_millis(wait_ms));
++                }
++                match surface.configure(&self.instance, &self.engine.device, &config) {
++                    Ok(()) => return,
++                    Err(error) => eprintln!(
++                        "[auto-video] wgpu-surface attempt={} {width}x{height} {error}",
++                        attempt + 1
++                    ),
++                }
++            }
++            // The trait cannot propagate a configuration error. Report it to
++            // the launcher before iced calls get_current_texture on a bad WSI.
++            eprintln!("[auto-video] wgpu-surface-failed");
++            std::process::exit(78);
++        }
+     }
+ 
+     fn information(&self) -> compositor::Information {
+@@ -443,13 +527,26 @@
+         background_color: Color,
+         on_pre_present: impl FnOnce(),
+     ) -> Result<(), compositor::SurfaceError> {
+-        present(
++        #[cfg(target_os = "linux")]
++        let Some(raw) = surface.ready.as_mut() else {
++            return Err(compositor::SurfaceError::Outdated);
++        };
++        #[cfg(not(target_os = "linux"))]
++        let raw = surface;
++        let result = present(
+             renderer,
+-            surface,
++            raw,
+             viewport,
+             background_color,
+             on_pre_present,
+-        )
++        );
++        #[cfg(target_os = "linux")]
++        if result == Err(compositor::SurfaceError::Lost) {
++            // iced_winit creates the replacement before dropping the previous
++            // surface. Release the old swapchain first on the same X11 window.
++            surface.ready = None;
++        }
++        result
+     }
+ 
+     fn screenshot(
+--- a/crates/patches/iced_wgpu/src/window.rs
++++ b/crates/patches/iced_wgpu/src/window.rs
+@@ -3,3 +3,27 @@
+ 
+ pub use compositor::Compositor;
+ pub use wgpu::Surface;
++
++// A managed client list can lag behind the native window creation. The
++// single-window ACE player needs the exact drawable used by this renderer.
++#[cfg(target_os = "linux")]
++type PlayerWindow = std::sync::Arc<dyn crate::graphics::compositor::Window>;
++
++#[cfg(target_os = "linux")]
++thread_local! {
++    static PLAYER_WINDOW: std::cell::RefCell<Option<std::sync::Weak<dyn crate::graphics::compositor::Window>>>
++        = const { std::cell::RefCell::new(None) };
++}
++
++#[cfg(target_os = "linux")]
++pub(crate) fn register_player_window(window: impl crate::graphics::compositor::Window) -> PlayerWindow {
++    let owner: PlayerWindow = std::sync::Arc::new(window);
++    PLAYER_WINDOW.with(|slot| *slot.borrow_mut() = Some(std::sync::Arc::downgrade(&owner)));
++    owner
++}
++
++/// Hold the native parent until the video output and its child have shut down.
++#[cfg(target_os = "linux")]
++pub fn player_window() -> Option<PlayerWindow> {
++    PLAYER_WINDOW.with(|slot| slot.borrow().as_ref()?.upgrade())
++}

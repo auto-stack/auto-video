@@ -1,0 +1,196 @@
+--- a/crates/auto-ui-runtime/src/ui/mpv/present.rs
++++ b/crates/auto-ui-runtime/src/ui/mpv/present.rs
+@@ -256,10 +256,11 @@
+ struct VsOut {
+     @builtin(position) pos: vec4<f32>,
+     @location(0) uv: vec2<f32>,
++    @location(1) @interpolate(flat) transfer: u32,
+ };
+ 
+ @vertex
+-fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
++fn vs_main(@builtin(vertex_index) idx: u32, @builtin(instance_index) transfer: u32) -> VsOut {
+     // 覆盖全屏的大三角形：(-1,-1) (3,-1) (-1,3)
+     var xy = array<vec2<f32>, 3>(
+         vec2<f32>(-1.0, -1.0),
+@@ -268,6 +269,7 @@
+     );
+     var out: VsOut;
+     let p = xy[idx];
++    out.transfer = transfer;
+     out.pos = vec4<f32>(p, 0.0, 1.0);
+     // 设备坐标 y 向下、纹理 v 向下，故 v = (1 - y) / 2，即第 0 行在最上方。
+     out.uv = vec2<f32>((p.x + 1.0) * 0.5, (1.0 - p.y) * 0.5);
+@@ -284,9 +286,48 @@
+     return select(lo, hi, c > vec3<f32>(0.0031308));
+ }
+ 
+-// 公共前段：采样 → mpv 字节域 b → 真实显示线性 lin。
+-fn to_display_linear(c: vec4<f32>) -> vec3<f32> {
++// ITU-R BT.2100-3, Tables 4 and 5. Return display RGB in cd/m².
++// rgb0 has already been quantized by mpv. This is an SDR preview, not HDR output.
++const LUMA_2020 = vec3<f32>(0.2627, 0.6780, 0.0593);
++
++fn pq_nits(code: vec3<f32>) -> vec3<f32> {
++    let v = pow(code, vec3<f32>(1.0 / 78.84375));
++    let numerator = max(v - vec3<f32>(0.8359375), vec3<f32>(0.0));
++    let denominator = vec3<f32>(18.8515625) - 18.6875 * v;
++    return 10000.0 * pow(numerator / denominator, vec3<f32>(16384.0 / 2610.0));
++}
++
++fn hlg_nits(code: vec3<f32>) -> vec3<f32> {
++    // Reference display with 1000-nit peak, zero black lift and system gamma 1.2.
++    let hi = (exp((code - vec3<f32>(0.55991073)) / 0.17883277) + vec3<f32>(0.28466892)) / 12.0;
++    let scene = select(code * code / 3.0, hi, code > vec3<f32>(0.5));
++    return 1000.0 * scene * pow(dot(scene, LUMA_2020), 0.2);
++}
++
++fn hdr_to_sdr(nits: vec3<f32>) -> vec3<f32> {
++    // Global Reinhard luminance operator L/(1+L), normalizing by 100 cd/m².
++    // Scaling all components together preserves linear RGB chromaticity.
++    let scaled = nits / (100.0 + dot(nits, LUMA_2020));
++    // ITU-R BT.2407-0, section 2.2. Linear BT.2020 to BT.709, column-major.
++    let rgb = mat3x3<f32>(
++        vec3<f32>( 1.660491, -0.124550, -0.018151),
++        vec3<f32>(-0.587641,  1.132900, -0.100579),
++        vec3<f32>(-0.072850, -0.008350,  1.118730)
++    ) * scaled;
++    // Bring out-of-gamut colors toward equal-luminance gray to fit all
++    // channels, avoiding hue shifts from clipping individual channels.
++    let y = dot(scaled, LUMA_2020);
++    let chroma = rgb - vec3<f32>(y);
++    let high = max(max(chroma.r, chroma.g), chroma.b);
++    let low = min(min(chroma.r, chroma.g), chroma.b);
++    let gain = min((1.0 - y) / max(high, 1e-7), y / max(-low, 1e-7));
++    return clamp(vec3<f32>(y) + min(1.0, gain) * chroma, vec3<f32>(0.0), vec3<f32>(1.0));
++}
++
++fn to_display_linear(c: vec4<f32>, transfer: u32) -> vec3<f32> {
+     let b = srgb_encode(max(c.rgb, vec3<f32>(0.0)));
++    if (transfer == 1u) { return hdr_to_sdr(pq_nits(b)); }
++    if (transfer == 2u) { return hdr_to_sdr(hlg_nits(b)); }
+     return pow(b, vec3<f32>(2.4));
+ }
+ 
+@@ -294,13 +335,13 @@
+ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+     let c = textureSample(frame_tex, frame_sampler, in.uv);
+     // sRGB 目标：硬件按 sRGB 编码，写显示线性即可。
+-    return vec4<f32>(to_display_linear(c), 1.0);
++    return vec4<f32>(to_display_linear(c, in.transfer), 1.0);
+ }
+ 
+ @fragment
+ fn fs_main_raw_target(in: VsOut) -> @location(0) vec4<f32> {
+     let c = textureSample(frame_tex, frame_sampler, in.uv);
+     // 非 sRGB 目标：字节被 OS 按 sRGB 解释，须在 shader 内编码到位。
+-    return vec4<f32>(srgb_encode(to_display_linear(c)), 1.0);
++    return vec4<f32>(srgb_encode(to_display_linear(c, in.transfer)), 1.0);
+ }
+ "#;
+--- a/crates/auto-ui-runtime/src/ui/mpv/widget.rs
++++ b/crates/auto-ui-runtime/src/ui/mpv/widget.rs
+@@ -617,6 +617,7 @@
+                 pipeline.ensure_target(device, queue, self.id, gw, gh);
+                 if let Some(targets) = pipeline.targets.get_mut(&self.id) {
+                     let gen = rt.contract.generation();
++                    targets.refresh_transfer(engine, gen);
+                     let seq = targets.seq;
+                     // **必须先 advance**：通道内部的 `VideoLatestWins` 门只放行
+                     // 与「当前登记值」完全一致的 (generation, seq)。忘了这一步的
+@@ -660,7 +661,10 @@
+         };
+         render_pass.set_pipeline(&pipeline.render_pipeline);
+         render_pass.set_bind_group(0, bind_group, &[]);
+-        render_pass.draw(0..3, 0..1);
++        // A direct draw with one instance carries this texture's transfer ID
++        // without allocating a uniform buffer or switching pipelines.
++        let transfer = targets.transfer as u32;
++        render_pass.draw(0..3, transfer..transfer + 1);
+         true
+     }
+ }
+@@ -669,6 +673,9 @@
+ struct VideoTargets {
+     size: (u32, u32),
+     channel: VideoFrameChannel,
++    transfer: VideoTransfer,
++    transfer_probe: Option<(u64, std::time::Instant)>,
++    hdr_enabled: bool,
+     bind_group: Option<iced_wgpu::wgpu::BindGroup>,
+     /// 帧序号（配合契约的 generation 喂给 `VideoLatestWins`）。
+     seq: u64,
+@@ -677,6 +684,63 @@
+     failures: u64,
+ }
+ 
++// Values must match the WGSL instance indices in present.rs.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[repr(u32)]
++enum VideoTransfer {
++    Sdr = 0,
++    Pq = 1,
++    Hlg = 2,
++}
++
++impl VideoTransfer {
++    fn from_mpv(gamma: &str, primaries: &str) -> Self {
++        match (gamma, primaries) {
++            ("pq", "bt.2020") => Self::Pq,
++            ("hlg", "bt.2020") => Self::Hlg,
++            _ => Self::Sdr,
++        }
++    }
++}
++
++impl VideoTargets {
++    fn refresh_transfer(&mut self, engine: &MpvEngine, generation: u64) {
++        if !self.hdr_enabled {
++            return;
++        }
++        let now = std::time::Instant::now();
++        // Source changes recreate the target. Seeks invalidate the generation.
++        // Also detect mid-stream reconfiguration without polling on every frame.
++        if let Some((last_gen, deadline)) = self.transfer_probe {
++            if last_gen == generation && now < deadline {
++                return;
++            }
++        }
++        let gamma = engine.get_string("video-params/gamma");
++        let primaries = engine.get_string("video-params/primaries");
++        let delay = match (gamma, primaries) {
++            (Some(g), Some(p)) => {
++                self.transfer = VideoTransfer::from_mpv(&g, &p);
++                std::time::Duration::from_secs(1)
++            }
++            // mpv can announce an update before parameters become available.
++            // Retain this target's last known mode during a seek.
++            _ => std::time::Duration::from_millis(50),
++        };
++        self.transfer_probe = Some((generation, now + delay));
++    }
++}
++
++#[cfg(test)]
++#[test]
++fn hdr_requires_both_a_known_transfer_and_bt2020_primaries() {
++    assert_eq!(VideoTransfer::from_mpv("pq", "bt.2020"), VideoTransfer::Pq);
++    assert_eq!(VideoTransfer::from_mpv("hlg", "bt.2020"), VideoTransfer::Hlg);
++    assert_eq!(VideoTransfer::from_mpv("bt.1886", "bt.2020"), VideoTransfer::Sdr);
++    assert_eq!(VideoTransfer::from_mpv("pq", "bt.709"), VideoTransfer::Sdr);
++    assert_eq!(VideoTransfer::from_mpv("", ""), VideoTransfer::Sdr);
++}
++
+ /// `video` 的渲染管线。iced 每种 `Primitive` 类型只建一次。
+ pub struct VideoPipeline {
+     device: iced_wgpu::wgpu::Device,
+@@ -728,6 +792,9 @@
+             VideoTargets {
+                 size: (width, height),
+                 channel,
++                transfer: VideoTransfer::Sdr,
++                transfer_probe: None,
++                hdr_enabled: std::env::var("AUTO_VIDEO_HDR").as_deref() != Ok("off"),
+                 bind_group: Some(bind_group),
+                 seq: 0,
+                 last_outcome: None,

@@ -2,7 +2,7 @@
 
 Exercises the real `auto-ui-tool --internal-vm-exec-ace` package lane with the
 checked loopback media proxy (`/api/media/scan` + `/api/media/stream/:id`) and
-real `libmpv-2.dll` decoding (no mocked playback, no legacy VM fallback).
+real libmpv decoding (no mocked playback, no legacy VM fallback).
 
 Fixed command:
   AUTO_UI_TOOL_BIN=<candidate>/auto-ui-tool.exe \
@@ -20,51 +20,17 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-APP_ENTRY = REPO_ROOT / "src" / "front" / "app.at"
+sys.path.insert(0, str(REPO_ROOT))
+from play import APP_ENTRY, resolve_mpv_lib, resolve_tool_bin
+
 PROXY_URL_RE = re.compile(
     r"\[ace-desktop\] media proxy for `video-player` at (http://127\.0\.0\.1:(\d+)/apps/video-player)"
 )
-
-
-def resolve_tool_bin() -> pathlib.Path:
-    raw = os.environ.get("AUTO_UI_TOOL_BIN", "").strip()
-    if raw:
-        p = pathlib.Path(raw)
-        if p.is_file():
-            return p
-        raise FileNotFoundError(f"AUTO_UI_TOOL_BIN not found: {p}")
-    for candidate in (
-        REPO_ROOT.parent / "auto-ui" / "target" / "debug" / "auto-ui-tool.exe",
-        REPO_ROOT.parent / "auto-ui" / "target" / "debug" / "auto-ui-tool",
-    ):
-        if candidate.is_file():
-            return candidate
-    raise FileNotFoundError(
-        "Set AUTO_UI_TOOL_BIN to a prebuilt ACE-capable auto-ui-tool binary "
-        "(no implicit cargo build inside acceptance tests)."
-    )
-
-
-def resolve_mpv_lib() -> pathlib.Path:
-    raw = os.environ.get("AUTO_MPV_LIB", "").strip()
-    if raw:
-        p = pathlib.Path(raw)
-        if p.is_file():
-            return p
-        raise FileNotFoundError(f"AUTO_MPV_LIB not found: {p}")
-    for candidate in (
-        REPO_ROOT.parent / "tools" / "mpv" / "libmpv-2.dll",
-        REPO_ROOT.parent / "auto-ui" / "tools" / "mpv" / "libmpv-2.dll",
-    ):
-        if candidate.is_file():
-            return candidate
-    raise FileNotFoundError(
-        "Set AUTO_MPV_LIB to libmpv-2.dll for real media decoding acceptance."
-    )
 
 
 def make_rgb24_avi(
@@ -180,12 +146,15 @@ def run_ace_window(
     engine: str = "ace",
     with_mpv: bool = True,
     expect_ok: bool = True,
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], dict | None]:
     tool = resolve_tool_bin()
     tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix="auto-video-ace-"))
     ev_path = tmp_dir / "evidence.json"
     try:
         env = os.environ.copy()
+        env.pop("AUTO_OPEN_PATH", None)
+        env.update(extra_env or {})
         env["AUTO_UI_ENGINE"] = engine
         env["AUTO_MEDIA_ROOT"] = str(media_root)
         env["P115_MEDIA_DIAG"] = "1"

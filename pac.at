@@ -1,17 +1,14 @@
-// pac.at — 030-video-player（Plan 542 & Plan 605）
-//
-// AutoOS 原生视频播放器（对标 VLC / PotPlayer / IINA / MPC-HC）。
-// 专注纯粹无干扰的大视口视频播放，自动隐匿 OSD 专业播控条、高精度进度条、
-// 多档倍速调节、音量与静音、画幅切换、可折叠播放队列抽屉与全套键盘快捷键。
-// 与 019-video-app（Web 流媒体门户）形成清晰的场景区隔。
+// Auto Video 共享播放页。桌面使用 ACE + libmpv，Web 使用 HTMLVideoElement。
 
 name: "video-player"
 version: "0.1.0"
-description: "AutoOS System Video Player - minimal chromeless viewport, OSD controls & playlist (vue/vm)"
+description: "AutoOS video player with local playback, transport controls and playlist (ACE/Vue)"
 
 scene: "ui"
 render: "vue"
 api: "rust"
+# ACE 自带本地媒体代理。Web 单独生成 Rust 服务，桌面不需要编译它。
+desktop_api: "av"
 front_port: 17828
 back_port: 17829
 // PLAN-617 T-11（用户 r2 裁定方案 (a)）：媒体根目录进 pac.at，env 可覆盖 ——
@@ -40,4 +37,12 @@ dep stylekit {
 
 dep themes {
     path: "vendor/themes"
+}
+
+dep file_dialog {
+    path: "vendor/file-dialog"
+}
+
+dep pagination {
+    path: "vendor/pagination"
 }

@@ -1,0 +1,6 @@
+// Register the player backend so AutoWeb also mounts its built-in
+// /api/media/scan and /api/media/stream/:id routes.
+#[api(method = "GET", path = "/api/player/status")]
+pub fn player_status() bool {
+    return true
+}

@@ -1,0 +1,17 @@
+--- a/crates/auto-ui-runtime/src/native_proxy.rs
++++ b/crates/auto-ui-runtime/src/native_proxy.rs
+@@ -1217,10 +1217,11 @@
+         if !root.exists() {
+             return ProxyReply::json(200, "{\"entries\":[],\"root_missing\":true}".to_string());
+         }
++        // Rebuild on an explicit scan. Keep serving range requests from the
++        // previous snapshot until the replacement is ready.
++        let fresh = auto_media_core::media_service::index_directory(root).unwrap_or_default();
+         let mut guard = state.index.lock().unwrap();
+-        let index = guard.get_or_insert_with(|| {
+-            auto_media_core::media_service::index_directory(root).unwrap_or_default()
+-        });
++        let index = guard.insert(fresh);
+         let mut out = String::from("{\"entries\":[");
+         for (i, e) in index.entries.iter().enumerate() {
+             if i > 0 {

@@ -1,25 +1,13 @@
-/**
- * 030-video-player 真实播放冒烟测试（PLAN-617 T-03/T-04/T-07/T-08 重写）。
- *
- * 取代 Plan 542 的「外壳真实、内核全假」版本：那一版断言的
- * `00:45 / 03:45`、`BigBuckBunny.mp4`、`1080P`、`H.264` 全部是被否定的常量，
- * 本版一律断言**元素与后端的实测值**。
- *
- * 前置：`AUTO_MEDIA_ROOT='E:\Video' auto run`（真后端 + Vite），
- * baseURL 由 VIDEO_PLAYER_URL 给出（本地用 playwright.p617.config.ts，
- * 因为 dev server 可能落在非 3030 端口）。
- *
- * 纪律：
- * - e2e **不加载 GB 级样本播放**（T2 只点 7.7MB 的 caelestia.mp4）；
- * - 队列断言与 `/api/media/scan` 自洽（不写死 14 这类会随目录变化的数字，
- *   但断言「嵌套项存在」——平铺实现只能得到 1 条，这是递归与否的判别式）。
- */
+// Run against auto run and the recursive fixtures from make_web_media.py.
+// Tests read actual HTMLMediaElement properties and the generated scan API.
 import { test, expect, type Page } from '@playwright/test'
 import path from 'node:path'
 
+const fixtureRoot = process.env.AUTO_MEDIA_ROOT || path.resolve(__dirname, '../tmp/web-media')
+
 async function waitForApp(page: Page) {
   await page.goto('/')
-  await page.getByText('Video Player').first().waitFor({ timeout: 15000 })
+  await page.getByText('Auto Video').first().waitFor({ timeout: 15000 })
   // 队列来自 /api/media/scan，等它落地
   await page.locator('.queue-item').first().waitFor({ timeout: 15000 })
 }
@@ -114,7 +102,7 @@ test('T2 真实起播：videoWidth>0 且 currentTime 递增', async ({ page }) =
 
   const body = await page.locator('body').innerText()
   expect(body, '旧版的烘死常量不再出现').not.toContain('03:45')
-  // AC-16(b) 反面：可解码音轨的文件**不出现**「音轨不受支持」标注
+  // AC-16(b) 反面：可解码音轨的文件**不出现**「未解码到声音」标注
   // （探针在 currentTime>1s 时回灌 true；无声不标，有声也不标）。
   await expect(page.locator('.audio-note')).toHaveCount(0)
   console.log('[T2 实测]', JSON.stringify(s))
@@ -253,13 +241,14 @@ test('T11 逐项真实状态：4K MKV 只断言实测元数据，不谎报', asy
   expect(body, '不出现凭文件名编造的音轨信息').not.toContain('AAC Stereo')
   console.log('[T11 实测]', JSON.stringify(s), 'rel_dir=', mkv!.rel_dir)
 
-  // (b) AC-16b 正向标注：让文件真实播放超过 1s（探针的判定条件），Chromium
-  // 的 FFmpeg 构建解不出 Dolby Digital Plus —— 实测 webkitAudioDecodedByteCount
-  // 恒 0（§4.1/§9.20），界面必须**主动**标注「音轨不受支持」，不假装有声。
+  // 浏览器版本可能支持 E-AC-3。以当前解码字节判断是否应显示提示。
   await waitUntilPlaying(page)
-  await expect(page.locator('.audio-note')).toBeVisible({ timeout: 30000 })
-  const body2 = await page.locator('body').innerText()
-  expect(body2).toContain('音轨不受支持')
+  await expect.poll(async () => (await videoState(page)).currentTime).toBeGreaterThan(1.4)
+  if ((await videoState(page)).webkitAudioBytes === 0) {
+    await expect(page.locator('.audio-note')).toContainText('未解码到声音')
+  } else {
+    await expect(page.locator('.audio-note')).toHaveCount(0)
+  }
 
   await videoOf(page).evaluate((v) => (v as HTMLVideoElement).pause())
 })
@@ -269,7 +258,7 @@ test('T8 本地文件浏览真实：File API → object URL → 元素可播（A
 
   // 点「打开本地视频文件」→ 真文件对话框被打开（Playwright 拦截 chooser，
   // 等价于用户在其中选中文件）→ change → URL.createObjectURL → 换源。
-  const mediaRoot = process.env.AUTO_MEDIA_ROOT || 'E:\\Video'
+  const mediaRoot = fixtureRoot
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 15000 }),
     page.locator('.local-pick').click(),
@@ -291,13 +280,14 @@ test('T8 本地文件浏览真实：File API → object URL → 元素可播（A
   console.log('[T8 实测]', JSON.stringify(s))
 })
 
-test('T10 重新扫描真实生效（Rescan）', async ({ page }) => {
+test('T10 重新请求媒体库索引（Rescan）', async ({ page }) => {
   await waitForApp(page)
   const res = await page.request.get('/api/media/scan')
   const entries: Array<unknown> = (await res.json()).entries
 
+  const scan = page.waitForResponse(res => res.url().endsWith('/api/media/scan') && res.ok())
   await page.locator('.rescan-btn').click()
-  await expect(page.getByText('媒体库已就绪').first()).toBeVisible({ timeout: 20000 })
+  await scan
   await expect(page.locator('.queue-item')).toHaveCount(entries.length)
 })
 
@@ -305,7 +295,7 @@ test('T8b 静态文案：队列管理入口可见', async ({ page }) => {
   await waitForApp(page)
   const body = await page.locator('body').innerText()
   expect(body).toContain('播放队列')
-  expect(body).toContain('重新扫描媒体库')
+  expect(body).toContain('重新扫描')
 })
 
 test('T-STATE 图标 state 契约随队列显隐翻转（PLAN-621）', async ({ page }) => {
@@ -332,4 +322,51 @@ test('T-STATE 图标 state 契约随队列显隐翻转（PLAN-621）', async ({ 
   await toggle.click()
   await expect(icon).toHaveClass(/text-primary/, { timeout: 15000 })
   expect(await icon.getAttribute('stroke-width')).toBe('2.5')
+})
+
+test('本地文件切回队列时回收 URL', async ({ page }) => {
+  await waitForApp(page)
+  await page.locator('input[type=file]').setInputFiles(path.join(fixtureRoot, 'caelestia.mp4'))
+  await expect.poll(async () => (await videoState(page)).src).toMatch(/^blob:/)
+  await waitUntilPlaying(page)
+  const blob = (await videoState(page)).src
+  const toggle = page.getByTitle('显示或隐藏播放队列')
+  await toggle.click()
+  await expect(page.locator('.queue-item')).toHaveCount(0)
+  expect(await page.evaluate(async url => (await fetch(url)).ok, blob)).toBe(true)
+  await toggle.click()
+  await page.locator('.queue-item').first().click()
+  await expect.poll(async () => (await videoState(page)).src).toContain('/api/media/stream/')
+  expect(await page.evaluate(async url => fetch(url).then(() => true, () => false), blob)).toBe(false)
+})
+
+test('无视频画面时明确提示，换回可播视频后提示消失', async ({ page }) => {
+  await waitForApp(page)
+  const chooser = page.locator('input[type=file]')
+  await chooser.setInputFiles(path.join(fixtureRoot, 'Series/audio-only.m4a'))
+  await waitUntilPlaying(page)
+  await expect(page.locator('.picture-note')).toBeVisible()
+  expect((await videoState(page)).videoWidth).toBe(0)
+  await page.locator('.queue-item').first().click()
+  await expect.poll(async () => (await videoState(page)).videoWidth).toBeGreaterThan(0)
+  await expect(page.locator('.picture-note')).toHaveCount(0)
+})
+
+test('切换 Auto 明暗主题时，播放器背景保持黑色且播放不中断', async ({ page }) => {
+  await waitForApp(page)
+  await waitUntilPlaying(page)
+  const base = await videoState(page)
+  const header = page.getByText('Auto Video', { exact: true }).locator('..')
+  const panel = () => header.evaluate(el => getComputedStyle(el).backgroundColor)
+  const viewport = () => videoOf(page).evaluate(el => getComputedStyle(el.parentElement!.parentElement!).backgroundColor)
+  const initial = await panel()
+  const toggle = page.getByTitle('切换明暗主题')
+  await toggle.click()
+  await expect.poll(panel).not.toBe(initial)
+  expect(await viewport()).toBe('rgb(0, 0, 0)')
+  await toggle.click()
+  await expect.poll(panel).toBe(initial)
+  expect(await viewport()).toBe('rgb(0, 0, 0)')
+  expect((await videoState(page)).src).toBe(base.src)
+  await expect.poll(async () => (await videoState(page)).currentTime).toBeGreaterThan(base.currentTime)
 })

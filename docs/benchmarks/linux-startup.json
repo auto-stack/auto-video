@@ -1,0 +1,1178 @@
+{
+  "source_sha256": "8f48b6ac8db9a2cb770742f0b023ee7f6c0a0b17631770a06fee345b289692db",
+  "previous": {
+    "sha256": "5754a85ca9960e54dd818253a09058dc3a82ef8da5a2b4a69339977ba72994db",
+    "normal": {
+      "log_directory": "before",
+      "attempts": 8,
+      "direct": 7,
+      "passed": 7,
+      "clean_close": 8,
+      "data": [
+        {
+          "attempt": 1,
+          "first_status_s": 4.611,
+          "media_s": 3.837166666666667,
+          "matched": 2,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 2,
+          "first_status_s": 2.906,
+          "media_s": 3.6703333333333337,
+          "matched": 2,
+          "direct": false,
+          "wm_delete": true,
+          "status": 0,
+          "passed": false
+        },
+        {
+          "attempt": 3,
+          "first_status_s": 3.61,
+          "media_s": 3.8705333333333334,
+          "matched": 2,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 4,
+          "first_status_s": 3.962,
+          "media_s": 3.837166666666667,
+          "matched": 2,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 5,
+          "first_status_s": 3.511,
+          "media_s": 3.8705333333333334,
+          "matched": 2,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 6,
+          "first_status_s": 3.508,
+          "media_s": 4.337666666666667,
+          "matched": 2,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 7,
+          "first_status_s": 3.56,
+          "media_s": 3.837166666666667,
+          "matched": 2,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 8,
+          "first_status_s": 3.974,
+          "media_s": 3.6036,
+          "matched": 2,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        }
+      ]
+    }
+  },
+  "intermediate": {
+    "normal": {
+      "log_directory": "starts",
+      "attempts": 12,
+      "direct": 12,
+      "passed": 12,
+      "clean_close": 12,
+      "data": [
+        {
+          "attempt": 1,
+          "first_status_s": 3.459,
+          "media_s": 4.237566666666667,
+          "matched": 2,
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 2,
+          "first_status_s": 3.464,
+          "media_s": 4.2042,
+          "matched": 2,
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 3,
+          "first_status_s": 4.119,
+          "media_s": 4.3043000000000005,
+          "matched": 2,
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 4,
+          "first_status_s": 4.025,
+          "media_s": 4.2042,
+          "matched": 2,
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 5,
+          "first_status_s": 4.827,
+          "media_s": 4.137466666666667,
+          "matched": 2,
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 6,
+          "first_status_s": 5.953,
+          "media_s": 4.137466666666667,
+          "matched": 2,
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 7,
+          "first_status_s": 3.164,
+          "media_s": 4.170833333333333,
+          "matched": 2,
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 8,
+          "first_status_s": 3.612,
+          "media_s": 4.371033333333333,
+          "matched": 2,
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 9,
+          "first_status_s": 3.41,
+          "media_s": 4.137466666666667,
+          "matched": 2,
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 10,
+          "first_status_s": 3.711,
+          "media_s": 4.237566666666667,
+          "matched": 2,
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 11,
+          "first_status_s": 3.26,
+          "media_s": 4.3043000000000005,
+          "matched": 2,
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 12,
+          "first_status_s": 3.46,
+          "media_s": 4.170833333333333,
+          "matched": 2,
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        }
+      ]
+    }
+  },
+  "async_progress": {
+    "sha256": "9a8d6762cf3fa644d2512a2457dd4d055eb71e720863463fa3af009a67a80ca6",
+    "concurrent_load": {
+      "log_directory": "final-starts",
+      "attempts": 16,
+      "direct": 14,
+      "passed": 13,
+      "clean_close": 16,
+      "data": [
+        {
+          "attempt": 1,
+          "first_status_s": 2.357,
+          "media_s": 4.4044,
+          "matched": 0,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": false
+        },
+        {
+          "attempt": 2,
+          "first_status_s": 10.116,
+          "media_s": 4.3043000000000005,
+          "matched": 1,
+          "expected": "direct",
+          "api": "opengl",
+          "decoder": "cuda-copy",
+          "surface_retries": 0,
+          "vo_retries": 2,
+          "texture_fallback": false,
+          "direct": false,
+          "wm_delete": true,
+          "status": 0,
+          "passed": false
+        },
+        {
+          "attempt": 3,
+          "first_status_s": 10.487,
+          "media_s": 4.337666666666667,
+          "matched": 2,
+          "expected": "direct",
+          "api": "opengl",
+          "decoder": "nvdec-copy",
+          "surface_retries": 0,
+          "vo_retries": 2,
+          "texture_fallback": false,
+          "direct": false,
+          "wm_delete": true,
+          "status": 0,
+          "passed": false
+        },
+        {
+          "attempt": 4,
+          "first_status_s": 2.764,
+          "media_s": 4.2042,
+          "matched": 2,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 5,
+          "first_status_s": 4.497,
+          "media_s": 4.137466666666667,
+          "matched": 2,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 6,
+          "first_status_s": 3.463,
+          "media_s": 4.270933333333334,
+          "matched": 2,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 7,
+          "first_status_s": 3.683,
+          "media_s": 4.137466666666667,
+          "matched": 2,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 8,
+          "first_status_s": 3.36,
+          "media_s": 4.170833333333333,
+          "matched": 2,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 9,
+          "first_status_s": 3.612,
+          "media_s": 4.270933333333334,
+          "matched": 2,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 10,
+          "first_status_s": 3.158,
+          "media_s": 4.2042,
+          "matched": 2,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 11,
+          "first_status_s": 3.416,
+          "media_s": 4.3043000000000005,
+          "matched": 2,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 12,
+          "first_status_s": 3.366,
+          "media_s": 4.3043000000000005,
+          "matched": 2,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 13,
+          "first_status_s": 2.108,
+          "media_s": 4.1041,
+          "matched": 2,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 14,
+          "first_status_s": 3.058,
+          "media_s": 4.170833333333333,
+          "matched": 2,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 15,
+          "first_status_s": 2.957,
+          "media_s": 4.237566666666667,
+          "matched": 2,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 16,
+          "first_status_s": 2.106,
+          "media_s": 4.170833333333333,
+          "matched": 2,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        }
+      ]
+    },
+    "benchmark": {
+      "source": "async-auto",
+      "baseline": [
+        {
+          "gpu": 5,
+          "decoder": 0
+        },
+        {
+          "gpu": 5,
+          "decoder": 0
+        },
+        {
+          "gpu": 5,
+          "decoder": 0
+        },
+        {
+          "gpu": 5,
+          "decoder": 0
+        },
+        {
+          "gpu": 5,
+          "decoder": 0
+        },
+        {
+          "gpu": 6,
+          "decoder": 0
+        }
+      ],
+      "playback": {
+        "samples": 463,
+        "elapsed": 462.53,
+        "start": 15.548866666666667,
+        "end": 478.0776,
+        "hwdec": [
+          "vulkan"
+        ],
+        "startup_dropped": 0.0,
+        "total_dropped": 0.0,
+        "cpu": {
+          "mean": 6.93,
+          "p95": 9.0,
+          "n": 463
+        },
+        "gpu": {
+          "mean": 12.26,
+          "p95": 14,
+          "n": 463
+        },
+        "decoder": {
+          "mean": 9.19,
+          "p95": 12,
+          "n": 463
+        },
+        "player_sm": {
+          "mean": 2.3,
+          "p95": 8.0,
+          "n": 362
+        },
+        "player_decoder": {
+          "mean": 8.09,
+          "p95": 9.0,
+          "n": 447
+        },
+        "dropped": 0.0,
+        "decoder_dropped": 0.0,
+        "vo_delayed": 0.0,
+        "clock_abs_ms_p95": 0.04,
+        "surface": [
+          3840,
+          2398
+        ],
+        "renderer": "gpu-next",
+        "video_format": "vulkan",
+        "audio": "pulse",
+        "gamma": "pq",
+        "primaries": "bt.2020",
+        "gpu_api": "vulkan",
+        "out_format": "vulkan",
+        "hw_format": "p010",
+        "interop": "vulkan",
+        "hdr_requested": false,
+        "target_hint": "no",
+        "idle_samples": 463,
+        "direct_samples": 463
+      },
+      "sync": {
+        "flash_count": 239,
+        "beep_count": 239,
+        "unmatched_flashes": 0,
+        "unmatched_beeps": 0,
+        "median_audio_minus_video_ms": -8.7,
+        "median_absolute_deviation_ms": 4.57,
+        "p95_abs_ms": 18.27,
+        "video_sample_gap_p95_ms": 5.78,
+        "audio_pipe_gap_p95_ms": 5.61,
+        "estimated_sampling_margin_ms": 11.0,
+        "audio_window_ms": 5,
+        "min_luma": 0,
+        "max_luma": 253,
+        "scope": "Audio monitor minus X11 image; positive means audio later. Monitor, compositor and device latency uncalibrated.",
+        "window": {
+          "width": 3840,
+          "height": 2560,
+          "pixel": [
+            1920,
+            1247
+          ],
+          "child": [
+            3840,
+            2398,
+            1920,
+            1198
+          ]
+        },
+        "matched_after_first": 238
+      },
+      "ui": {
+        "first": {
+          "events": 220,
+          "views": 61,
+          "view_ms": 323.5433780000001,
+          "layouts": 63,
+          "draws": 58,
+          "polls": 73,
+          "progress": 16,
+          "wall_s": 18.033428951
+        },
+        "last": {
+          "events": 1678,
+          "views": 1033,
+          "view_ms": 5262.958052999998,
+          "layouts": 1035,
+          "draws": 1030,
+          "polls": 1531,
+          "progress": 502,
+          "wall_s": 479.733640153
+        },
+        "per_s": {
+          "events": 3.1579,
+          "views": 2.1053,
+          "layouts": 2.1053,
+          "draws": 2.1053,
+          "polls": 3.1579,
+          "progress": 1.0526,
+          "view_ms": 10.6983
+        }
+      },
+      "vo_retries": 0
+    }
+  },
+  "fault_injection": {
+    "surface_and_vo_once": {
+      "log_directory": "recovered",
+      "attempts": 1,
+      "direct": 1,
+      "passed": 1,
+      "clean_close": 1,
+      "data": [
+        {
+          "attempt": 1,
+          "first_status_s": 6.521,
+          "media_s": 4.137466666666667,
+          "matched": 2,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 1,
+          "vo_retries": 1,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        }
+      ]
+    },
+    "vo_twice": {
+      "log_directory": "fallback",
+      "attempts": 1,
+      "direct": 0,
+      "passed": 1,
+      "clean_close": 1,
+      "data": [
+        {
+          "attempt": 1,
+          "first_status_s": 5.567,
+          "media_s": 4.270933333333334,
+          "matched": 2,
+          "expected": "opengl",
+          "api": "opengl",
+          "decoder": "nvdec-copy",
+          "surface_retries": 0,
+          "vo_retries": 2,
+          "texture_fallback": false,
+          "direct": false,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        }
+      ]
+    },
+    "surface_three_times": {
+      "log_directory": "rejected",
+      "attempts": 1,
+      "direct": 0,
+      "passed": 1,
+      "clean_close": 0,
+      "data": [
+        {
+          "attempt": 1,
+          "first_status_s": null,
+          "media_s": null,
+          "matched": 0,
+          "expected": "surface-abort",
+          "api": null,
+          "decoder": null,
+          "surface_retries": 3,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": false,
+          "wm_delete": false,
+          "status": 78,
+          "passed": true
+        }
+      ]
+    }
+  },
+  "pre_screen_off": {
+    "sha256": "642cbfec2d69b3a3f05957c49041c597b2459de929d06bbac96cfe6687676c2a",
+    "weston": {
+      "log_directory": "weston-try",
+      "attempts": 2,
+      "direct": 2,
+      "passed": 2,
+      "clean_close": 2,
+      "data": [
+        {
+          "attempt": 1,
+          "first_status_s": 4.212,
+          "media_s": 4.137466666666667,
+          "matched": 2,
+          "display_on": [
+            null,
+            null
+          ],
+          "dropped": 0.0,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 2,
+          "first_status_s": 3.309,
+          "media_s": 4.1041,
+          "matched": 2,
+          "display_on": [
+            null,
+            null
+          ],
+          "dropped": 0.0,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        }
+      ]
+    },
+    "screen_off": {
+      "log_directory": "display-check",
+      "attempts": 2,
+      "direct": 2,
+      "passed": 0,
+      "clean_close": 2,
+      "data": [
+        {
+          "attempt": 1,
+          "first_status_s": 1.907,
+          "media_s": 4.671333333333333,
+          "matched": 0,
+          "display_on": [
+            false,
+            false
+          ],
+          "dropped": 133.0,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": false
+        },
+        {
+          "attempt": 2,
+          "first_status_s": 2.959,
+          "media_s": 4.671333333333333,
+          "matched": 0,
+          "display_on": [
+            false,
+            false
+          ],
+          "dropped": 133.0,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": false
+        }
+      ]
+    }
+  },
+  "during_lock": {
+    "log_directory": "lock-transition",
+    "attempts": 8,
+    "direct": 8,
+    "passed": 2,
+    "clean_close": 8,
+    "data": [
+      {
+        "attempt": 1,
+        "first_status_s": 2.96,
+        "media_s": 3.7370666666666668,
+        "matched": 0,
+        "expected": "direct",
+        "api": "vulkan",
+        "decoder": "vulkan",
+        "surface_retries": 0,
+        "vo_retries": 0,
+        "texture_fallback": false,
+        "direct": true,
+        "wm_delete": true,
+        "status": 0,
+        "passed": false
+      },
+      {
+        "attempt": 2,
+        "first_status_s": 2.908,
+        "media_s": 4.637966666666667,
+        "matched": 0,
+        "expected": "direct",
+        "api": "vulkan",
+        "decoder": "vulkan",
+        "surface_retries": 0,
+        "vo_retries": 0,
+        "texture_fallback": false,
+        "direct": true,
+        "wm_delete": true,
+        "status": 0,
+        "passed": false
+      },
+      {
+        "attempt": 3,
+        "first_status_s": 2.959,
+        "media_s": 4.6046000000000005,
+        "matched": 0,
+        "expected": "direct",
+        "api": "vulkan",
+        "decoder": "vulkan",
+        "surface_retries": 0,
+        "vo_retries": 0,
+        "texture_fallback": false,
+        "direct": true,
+        "wm_delete": true,
+        "status": 0,
+        "passed": false
+      },
+      {
+        "attempt": 4,
+        "first_status_s": 2.857,
+        "media_s": 4.471133333333333,
+        "matched": 0,
+        "expected": "direct",
+        "api": "vulkan",
+        "decoder": "vulkan",
+        "surface_retries": 0,
+        "vo_retries": 0,
+        "texture_fallback": false,
+        "direct": true,
+        "wm_delete": true,
+        "status": 0,
+        "passed": false
+      },
+      {
+        "attempt": 5,
+        "first_status_s": 2.808,
+        "media_s": 4.6046000000000005,
+        "matched": 0,
+        "expected": "direct",
+        "api": "vulkan",
+        "decoder": "vulkan",
+        "surface_retries": 0,
+        "vo_retries": 0,
+        "texture_fallback": false,
+        "direct": true,
+        "wm_delete": true,
+        "status": 0,
+        "passed": false
+      },
+      {
+        "attempt": 6,
+        "first_status_s": 3.01,
+        "media_s": 5.138466666666667,
+        "matched": 1,
+        "expected": "direct",
+        "api": "vulkan",
+        "decoder": "vulkan",
+        "surface_retries": 0,
+        "vo_retries": 0,
+        "texture_fallback": false,
+        "direct": true,
+        "wm_delete": true,
+        "status": 0,
+        "passed": false
+      },
+      {
+        "attempt": 7,
+        "first_status_s": 3.158,
+        "media_s": 4.170833333333333,
+        "matched": 2,
+        "expected": "direct",
+        "api": "vulkan",
+        "decoder": "vulkan",
+        "surface_retries": 0,
+        "vo_retries": 0,
+        "texture_fallback": false,
+        "direct": true,
+        "wm_delete": true,
+        "status": 0,
+        "passed": true
+      },
+      {
+        "attempt": 8,
+        "first_status_s": 3.109,
+        "media_s": 4.270933333333334,
+        "matched": 2,
+        "expected": "direct",
+        "api": "vulkan",
+        "decoder": "vulkan",
+        "surface_retries": 0,
+        "vo_retries": 0,
+        "texture_fallback": false,
+        "direct": true,
+        "wm_delete": true,
+        "status": 0,
+        "passed": true
+      }
+    ]
+  },
+  "release": {
+    "sha256": "d7374d632df63a3a29ebddee49dfec28395d9752923fa9bcf5e73c5dcde2e9a8",
+    "screen_off": {
+      "log_directory": "normal",
+      "attempts": 8,
+      "direct": 8,
+      "passed": 8,
+      "clean_close": 8,
+      "data": [
+        {
+          "attempt": 1,
+          "first_status_s": 3.209,
+          "media_s": 4.237566666666667,
+          "matched": 2,
+          "display_on": [
+            false,
+            false
+          ],
+          "dropped": 0.0,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 2,
+          "first_status_s": 2.861,
+          "media_s": 4.1041,
+          "matched": 2,
+          "display_on": [
+            false,
+            false
+          ],
+          "dropped": 0.0,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 3,
+          "first_status_s": 3.01,
+          "media_s": 4.237566666666667,
+          "matched": 2,
+          "display_on": [
+            false,
+            false
+          ],
+          "dropped": 0.0,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 4,
+          "first_status_s": 3.21,
+          "media_s": 4.170833333333333,
+          "matched": 2,
+          "display_on": [
+            false,
+            false
+          ],
+          "dropped": 0.0,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 5,
+          "first_status_s": 2.962,
+          "media_s": 4.170833333333333,
+          "matched": 2,
+          "display_on": [
+            false,
+            false
+          ],
+          "dropped": 0.0,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 6,
+          "first_status_s": 2.959,
+          "media_s": 4.2042,
+          "matched": 2,
+          "display_on": [
+            false,
+            false
+          ],
+          "dropped": 0.0,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 7,
+          "first_status_s": 2.957,
+          "media_s": 4.170833333333333,
+          "matched": 2,
+          "display_on": [
+            false,
+            false
+          ],
+          "dropped": 0.0,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        },
+        {
+          "attempt": 8,
+          "first_status_s": 3.011,
+          "media_s": 4.170833333333333,
+          "matched": 2,
+          "display_on": [
+            false,
+            false
+          ],
+          "dropped": 0.0,
+          "expected": "direct",
+          "api": "vulkan",
+          "decoder": "vulkan",
+          "surface_retries": 0,
+          "vo_retries": 0,
+          "texture_fallback": false,
+          "direct": true,
+          "wm_delete": true,
+          "status": 0,
+          "passed": true
+        }
+      ]
+    }
+  }
+}

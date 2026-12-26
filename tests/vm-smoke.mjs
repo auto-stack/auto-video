@@ -109,8 +109,8 @@ async function main() {
 
   // ── A. 外壳与队列面板渲染 ──
   const snap0 = await snapshot();
-  if (!snap0.includes("Video Player")) {
-    fail(`快照缺失 "Video Player" 标头：\n${snap0.slice(0, 600)}`);
+  if (!snap0.includes("Auto Video")) {
+    fail(`快照缺失 "Auto Video" 标头：\n${snap0.slice(0, 600)}`);
     return;
   }
   if (!snap0.includes("播放队列")) {

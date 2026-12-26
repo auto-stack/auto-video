@@ -1,0 +1,358 @@
+--- a/crates/auto-ui-runtime/src/ui/ace_node_desktop.rs
++++ b/crates/auto-ui-runtime/src/ui/ace_node_desktop.rs
+@@ -8535,6 +8535,130 @@
+ #[derive(Debug, Default)]
+ pub struct AceNodeDesktopWindow;
+ 
++// The native video surface advances independently of the ACE frame clock.
++// Pace only Auto Video's stable, single-window playback. No policy for the
++// texture renderer, unknown media durations or scripted timing overrides.
++#[cfg(all(target_os = "linux", feature = "mpv-widget"))]
++pub(crate) mod video_clock {
++    use super::{AceStateValue, NodeDesktopMsg, MediaKey, tick_interval_override_ms};
++    use crate::ui::mpv::widget::gpu_surface::{ACTIVE, MODAL};
++    use std::cell::Cell;
++    use std::time::{Duration, Instant};
++
++    thread_local! {
++        static PLAYING: Cell<bool> = const { Cell::new(false) };
++        static INTERACTION: Cell<Option<Instant>> = const { Cell::new(None) };
++    }
++
++    pub(super) fn update(states: Option<&[(String, AceStateValue)]>, script_done: bool) {
++        PLAYING.set(false);
++        if !ACTIVE.get() || !script_done || tick_interval_override_ms().is_some() {
++            return;
++        }
++        let Some(states) = states else { return };
++        let mut time = 0.0;
++        let mut duration = 0.0;
++        let mut picker_closed = false;
++        for (key, value) in states {
++            match (key.as_str(), value) {
++                ("st_current_time", AceStateValue::F32(t)) => time = f64::from(*t),
++                ("st_current_time", AceStateValue::F64(t)) => time = *t,
++                ("st_duration", AceStateValue::F32(d)) => duration = f64::from(*d),
++                ("st_duration", AceStateValue::F64(d)) => duration = *d,
++                ("st_picker_open", AceStateValue::Bool(false)) => picker_closed = true,
++                _ => {}
++            }
++        }
++        // Even at 2x speed, one full tick still leaves at least 1 s before EOF.
++        PLAYING.set(picker_closed && time > 0.0 && time + 3.0 < duration);
++    }
++
++    pub(super) fn interval_ms() -> u32 {
++        // The counter shows whole seconds. Only the surrounding controls
++        // use this clock, never video presentation or audio playback.
++        std::env::var("AUTO_VIDEO_IDLE_MS").ok().and_then(|s| s.parse().ok())
++            .filter(|ms| (50..=1000).contains(ms)).unwrap_or(950)
++    }
++
++    // While idle, dispatch the current TimeUpdate before the tick's one
++    // layout pass. Sending it from RedrawRequested would rebuild the same
++    // tree twice. Use the normal revision-checked route; never bypass a
++    // queued action or deliver an old sample to another playlist entry.
++    pub(super) fn progress() {
++        if !idle() { return; }
++        let Some((session, media, src)) = super::current_session(|s| {
++            if s.closed || !s.package_events.is_empty() { return None; }
++            let [frame] = s.package_frames.as_slice() else { return None };
++            let (path, generation, src) = frame.native_video_time_binding()?;
++            let media = super::QueuedMedia {
++                path: path.to_vec(), key: MediaKey::TimeUpdate, generation,
++            };
++            Some((s.id, media, src.to_owned()))
++        }).flatten() else { return };
++        let src = super::widgets::map_media_origin(src);
++        if let Some(t) = crate::ui::mpv::widget::poll_native_time(&src) {
++            super::push_package_media(session, 0, media, Some(AceStateValue::F32(t as f32)));
++            count(|stats| stats.progress += 1);
++        }
++    }
++
++    // Optional per-thread counters. Layout and draw count visits to the
++    // outer video widget, independent of mpv's own presentation thread.
++    #[derive(Default, Clone, Copy, serde::Serialize)]
++    pub(crate) struct Stats {
++        events: u64,
++        pub(crate) views: u64,
++        pub(crate) view_ms: f64,
++        pub(crate) layouts: u64,
++        pub(crate) draws: u64,
++        pub(crate) polls: u64,
++        progress: u64,
++        wall_s: f64,
++    }
++
++    thread_local! {
++        static STATS: Cell<Stats> = Cell::new(Stats::default());
++        static START: Option<Instant> = (std::env::var("AUTO_VIDEO_UI_STATS").as_deref() == Ok("1"))
++            .then(Instant::now);
++    }
++
++    pub(crate) fn count(f: impl FnOnce(&mut Stats)) {
++        START.with(|start| {
++            let Some(start) = start else { return };
++            let mut stats = STATS.get();
++            f(&mut stats);
++            let elapsed = start.elapsed().as_secs_f64();
++            if elapsed >= stats.wall_s + 1.0 {
++                stats.wall_s = elapsed;
++                if let Ok(row) = serde_json::to_string(&stats) {
++                    eprintln!("[auto-video-ui] {row}");
++                }
++            }
++            STATS.set(stats);
++        });
++    }
++
++    pub(super) fn on_input(msg: &NodeDesktopMsg) {
++        count(|stats| stats.events += 1);
++        if ACTIVE.get() && !matches!(msg,
++            NodeDesktopMsg::BridgeTick |
++            NodeDesktopMsg::PackageMedia { key: MediaKey::TimeUpdate, .. }
++        ) {
++            // The subscription is reevaluated as soon as input arrives.
++            // Keep the normal short interval while queued actions settle.
++            INTERACTION.set(Some(Instant::now() + Duration::from_millis(400)));
++        }
++    }
++
++    pub(crate) fn idle() -> bool {
++        ACTIVE.get() && PLAYING.get() && !MODAL.get()
++            && INTERACTION.get().is_none_or(|until| Instant::now() >= until)
++    }
++}
++
++#[cfg(all(target_os = "linux", feature = "mpv-widget"))]
++pub(crate) use video_clock::idle as video_controls_idle;
++
+ impl Component for AceNodeDesktopWindow {
+     type Msg = NodeDesktopMsg;
+ 
+@@ -8627,6 +8751,8 @@
+     }
+ 
+     fn on(&mut self, msg: Self::Msg) {
++        #[cfg(all(target_os = "linux", feature = "mpv-widget"))]
++        video_clock::on_input(&msg);
+         match msg {
+             NodeDesktopMsg::Click { instance, target } => push_event(instance, target),
+             NodeDesktopMsg::Type { instance, target } => {
+@@ -8700,6 +8826,8 @@
+                 {
+                     crate::ui::ace_widget_host::checked_toast_step();
+                 }
++                #[cfg(all(target_os = "linux", feature = "mpv-widget"))]
++                video_clock::progress();
+                 with_bridge(|b| b.step());
+             }
+             message @ (NodeDesktopMsg::PackageClick { .. }
+@@ -8712,7 +8840,16 @@
+             | NodeDesktopMsg::PackageImageSurface { .. }
+             | NodeDesktopMsg::PackageFocus { .. }
+             | NodeDesktopMsg::PackageMedia { .. }) => {
++                #[cfg(all(target_os = "linux", feature = "mpv-widget"))]
++                let progress = video_controls_idle()
++                    && matches!(&message, NodeDesktopMsg::PackageMedia { key: MediaKey::TimeUpdate, .. });
+                 queue_package_message(message);
++                // Drain the existing queue in order, without waiting a further
++                // tick to apply the progress sample we just received.
++                #[cfg(all(target_os = "linux", feature = "mpv-widget"))]
++                if progress {
++                    with_bridge(|b| b.step());
++                }
+             }
+             // PLAN-120：menubar 的开合只改宿主侧状态，只对当前会话生效。
+             NodeDesktopMsg::MenubarAction {
+@@ -8789,7 +8926,7 @@
+         // An embedded mpv window presents on its own clock. Limit redraws
+         // of the surrounding ACE controls, but preserve explicit overrides.
+         #[cfg(all(target_os = "linux", feature = "mpv-widget"))]
+-        let default_ms = if crate::ui::mpv::widget::gpu_surface::ACTIVE.get() { 50 } else { default_ms };
++        let default_ms = if video_controls_idle() { video_clock::interval_ms() } else { default_ms };
+         #[cfg(not(target_os = "linux"))]
+         let default_ms = 20;
+         Some(tick_interval_override_ms().unwrap_or(default_ms))
+@@ -8943,6 +9080,8 @@
+             // Checked packages do not maintain the component's last_states.
+             let states = shell.package_frames.first().map(|frame| frame.model_values())
+                 .or_else(|| bridge.last_states.first().map(Vec::as_slice));
++            #[cfg(all(target_os = "linux", feature = "mpv-widget"))]
++            video_clock::update(states, bridge.script_done());
+             if let (Some(design), Some(states)) = (&bridge.design, states) {
+                 if let Err(error) = design.publish(states) {
+                     if bridge.errors.last() != Some(&error) {
+--- a/crates/auto-ui-runtime/src/ui/ace_package_bridge/frame.rs
++++ b/crates/auto-ui-runtime/src/ui/ace_package_bridge/frame.rs
+@@ -334,6 +334,20 @@
+         let target = *binding.targets.get(&key)?;
+         self.enabled_action(target)?;
+         Some((target, binding.generation))
++    }
++
++    #[cfg(all(target_os = "linux", feature = "mpv-widget"))]
++    pub(crate) fn native_video_time_binding(&self) -> Option<(&[usize], u64, &str)> {
++        // Only a single, enabled video is unambiguous. Seek controls can
++        // have media bindings too, but have no video source of their own.
++        let mut sources = self.media.iter().filter_map(|(path, binding)| {
++            let (src, _) = binding.source.as_ref()?;
++            Some((path, src.as_str()))
++        });
++        let (path, src) = sources.next()?;
++        if src.is_empty() || sources.next().is_some() { return None; }
++        let (_, generation) = self.media(path, MediaKey::TimeUpdate)?;
++        Some((path.as_slice(), generation, src))
+     }
+ 
+     pub(crate) fn media_target(&self, path: &[usize], key: MediaKey, generation: u64) -> Option<usize> {
+--- a/crates/auto-ui-runtime/src/ui/ace_package_bridge/live.rs
++++ b/crates/auto-ui-runtime/src/ui/ace_package_bridge/live.rs
+@@ -119,6 +119,11 @@
+         self.description.components[self.root].fields.iter().all(|(field, _)| {
+             frame.states.iter().any(|(name, _)| name == field)
+         })
++    }
++
++    #[cfg(all(target_os = "linux", feature = "mpv-widget"))]
++    pub(super) fn is_file_dialog(&self, node: usize) -> bool {
++        self.description.components.get(node).is_some_and(|component| component.name == "FileDialog")
+     }
+ 
+     pub(super) fn has_root_init(&self) -> bool {
+--- a/crates/auto-ui-runtime/src/ui/ace_package_bridge.rs
++++ b/crates/auto-ui-runtime/src/ui/ace_package_bridge.rs
+@@ -1062,9 +1062,21 @@
+                 if !slot.live || self.http_work.contains_key(&index) {
+                     return None;
+                 }
+-                let (key, deadline) = slot.child_timer_due.iter()
+-                    .filter(|(_, due)| **due <= now)
+-                    .min_by_key(|(_, due)| **due)?;
++                let due = slot.child_timer_due.iter().filter(|(_, due)| **due <= now);
++                // The closed picker has a 50 ms timer. It has no work during
++                // steady video playback. Leave its deadline intact so a click
++                // makes it immediately eligible again, preserving other timers.
++                #[cfg(all(target_os = "linux", feature = "mpv-widget"))]
++                let due = due.filter(|(key, _)| {
++                    if key.message != "Tick" || !crate::ui::ace_node_desktop::video_controls_idle() {
++                        return true;
++                    }
++                    let timer = slot.frame.as_ref().and_then(|frame| {
++                        frame.child_timers.iter().find(|timer| timer.key == **key)
++                    });
++                    !timer.is_some_and(|t| self.live_package.as_ref().is_some_and(|p| p.is_file_dialog(t.node)))
++                });
++                let (key, deadline) = due.min_by_key(|(_, due)| **due)?;
+                 let timer = slot.frame.as_ref()?.child_timers.iter().find(|timer| timer.key == *key)?;
+                 Some((*deadline, index, timer))
+             })
+--- a/crates/auto-ui-runtime/src/ui/iced/renderer/devtools.rs
++++ b/crates/auto-ui-runtime/src/ui/iced/renderer/devtools.rs
+@@ -883,6 +883,8 @@
+     C: Component + 'static,
+     C::Msg: Clone + Debug + Send + 'static,
+ {
++    #[cfg(all(target_os = "linux", feature = "ace-bridge", feature = "mpv-widget"))]
++    let started = std::time::Instant::now();
+     let inner_view = component.inner.view();
+     if let Some(ref mcp_shared) = component.mcp_shared {
+         let tree = view_to_vtree_with_paths(inner_view.clone(), |_| None);
+@@ -900,6 +902,11 @@
+         let _ = crate::ui::mcp_server::frame_heartbeat_tick(now_ms);
+     }
+     let view = inner_view.into_iced().map(TickWrapMsg::Inner);
++    #[cfg(all(target_os = "linux", feature = "ace-bridge", feature = "mpv-widget"))]
++    crate::ui::ace_node_desktop::video_clock::count(|stats| {
++        stats.views += 1;
++        stats.view_ms += started.elapsed().as_secs_f64() * 1000.0;
++    });
+     #[cfg(all(windows, feature = "ace-bridge"))]
+     if crate::ui::iced::native_pointer_time::enabled() {
+         return iced::widget::mouse_area(view)
+--- a/crates/auto-ui-runtime/src/ui/iced/video_uplink.rs
++++ b/crates/auto-ui-runtime/src/ui/iced/video_uplink.rs
+@@ -226,6 +226,8 @@
+         renderer: &iced::Renderer,
+         limits: &layout::Limits,
+     ) -> layout::Node {
++        #[cfg(all(target_os = "linux", feature = "ace-bridge"))]
++        crate::ui::ace_node_desktop::video_clock::count(|stats| stats.layouts += 1);
+         self.content
+             .as_widget_mut()
+             .layout(&mut tree.children[0], renderer, limits)
+@@ -289,6 +291,8 @@
+         cursor: mouse::Cursor,
+         viewport: &Rectangle,
+     ) {
++        #[cfg(all(target_os = "linux", feature = "ace-bridge"))]
++        crate::ui::ace_node_desktop::video_clock::count(|stats| stats.draws += 1);
+         self.content.as_widget().draw(
+             &tree.children[0],
+             renderer,
+--- a/crates/auto-ui-runtime/src/ui/mpv/widget.rs
++++ b/crates/auto-ui-runtime/src/ui/mpv/widget.rs
+@@ -278,6 +278,42 @@
+     })
+ }
+ 
++#[cfg(feature = "ace-bridge")]
++thread_local! {
++    // The next prepare for this widget may reuse the tick's poll. Switching
++    // sources, seeking, or user input invalidates this one-shot token.
++    static POLLED: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
++}
++
++#[cfg(feature = "ace-bridge")]
++pub(crate) fn poll_native_time(source: &str) -> Option<f64> {
++    RUNTIMES.with(|runtimes| {
++        let mut runtimes = runtimes.borrow_mut();
++        if runtimes.len() != 1 { return None; }
++        let (&id, rt) = runtimes.iter_mut().next()?;
++        if rt.surface.is_none() || rt.contract.applied().src.as_deref() != Some(source)
++            || !rt.pending.iter().all(|e| matches!(e, VideoContractEvent::TimeUpdate(_))) {
++            return None;
++        }
++        let engine = rt.engine.as_ref()?;
++        let events = rt.contract.poll(engine);
++        crate::ui::ace_node_desktop::video_clock::count(|stats| stats.polls += 1);
++        POLLED.set(Some((id, rt.contract.generation())));
++        // Redraw or resize may have left an older progress sample. Only
++        // coalesce adjacent progress events, never an intervening edge.
++        if events.iter().all(|e| matches!(e, VideoContractEvent::TimeUpdate(_))) {
++            let last = events.last().or_else(|| rt.pending.last());
++            let Some(VideoContractEvent::TimeUpdate(t)) = last.cloned() else { return None };
++            rt.pending.clear();
++            return Some(t);
++        }
++        // Preserve ordering and the existing handlers for play/pause,
++        // metadata, failures, and EOF, including compound event batches.
++        rt.pending.extend(events);
++        None
++    })
++}
++
+ /// 取走某 widget 挂起的上行事件（由调用方分发给应用的 handler）。
+ ///
+ /// 返回空 `Vec` 表示「目前没有新事件」——**这是常态**，不是错误。
+@@ -615,7 +651,18 @@
+                 rt.pending.clear();
+                 pipeline.targets.remove(&self.id);
+             }
+-            let events = rt.contract.poll(engine);
++            #[cfg(feature = "ace-bridge")]
++            let reuse_poll = POLLED.take() == Some((self.id, rt.contract.generation()))
++                && crate::ui::ace_node_desktop::video_controls_idle();
++            #[cfg(not(feature = "ace-bridge"))]
++            let reuse_poll = false;
++            let events = if reuse_poll {
++                Vec::new()
++            } else {
++                #[cfg(feature = "ace-bridge")]
++                crate::ui::ace_node_desktop::video_clock::count(|stats| stats.polls += 1);
++                rt.contract.poll(engine)
++            };
+             rt.observation = rt.contract.applied().identity.as_ref().map(|_| rt.contract.observation(engine));
+             if let Some(host) = &self.host {
+                 host.publish(rt.contract.host_snapshot(engine));

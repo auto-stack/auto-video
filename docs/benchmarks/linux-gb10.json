@@ -1,0 +1,545 @@
+{
+  "auto_initial": {
+    "target_s": 185,
+    "warmup_s": 15,
+    "baseline": [
+      {
+        "gpu": 6,
+        "decoder": 0
+      },
+      {
+        "gpu": 10,
+        "decoder": 0
+      },
+      {
+        "gpu": 5,
+        "decoder": 0
+      },
+      {
+        "gpu": 5,
+        "decoder": 0
+      },
+      {
+        "gpu": 8,
+        "decoder": 0
+      },
+      {
+        "gpu": 5,
+        "decoder": 0
+      }
+    ],
+    "playback": {
+      "samples": 171,
+      "elapsed": 170.09,
+      "start": 15.682333333333334,
+      "end": 185.5186666666667,
+      "hwdec": [
+        "nvdec-copy"
+      ],
+      "startup_dropped": 263.0,
+      "total_dropped": 303.0,
+      "cpu": {
+        "mean": 128.85,
+        "p95": 143.9,
+        "n": 171
+      },
+      "gpu": {
+        "mean": 23.26,
+        "p95": 28,
+        "n": 171
+      },
+      "decoder": {
+        "mean": 5.73,
+        "p95": 8,
+        "n": 171
+      },
+      "player_sm": {
+        "mean": 5.9,
+        "p95": 12.0,
+        "n": 160
+      },
+      "player_decoder": {
+        "mean": 5.01,
+        "p95": 5.0,
+        "n": 163
+      },
+      "dropped": 40.0,
+      "decoder_dropped": 0.0,
+      "vo_delayed": 0.0,
+      "clock_abs_ms_p95": 0.04,
+      "surface": [
+        3840,
+        2260
+      ],
+      "renderer": "gpu-next",
+      "video_format": "p010",
+      "audio": "pulse",
+      "gamma": "pq",
+      "primaries": "bt.2020",
+      "reached_target": true
+    },
+    "matched_after_first": 87,
+    "sync": {
+      "flash_count": 88,
+      "beep_count": 93,
+      "unmatched_flashes": 0,
+      "unmatched_beeps": 5,
+      "first_pair_excluded": {
+        "flash_s": 18.1561,
+        "beep_s": 18.0433,
+        "audio_minus_video_ms": -112.74
+      },
+      "median_audio_minus_video_ms": -8.08,
+      "median_absolute_deviation_ms": 4.74,
+      "p95_abs_ms": 19.18,
+      "video_sample_gap_p95_ms": 6.2,
+      "audio_pipe_gap_p95_ms": 5.56,
+      "estimated_sampling_margin_ms": 11.16,
+      "audio_window_ms": 5,
+      "min_luma": 0,
+      "max_luma": 253,
+      "scope": "Audio monitor minus X11 image; positive means audio later. Monitor, compositor and device latency uncalibrated.",
+      "window": {
+        "width": 3840,
+        "height": 2422,
+        "pixel": [
+          1920,
+          1178
+        ],
+        "child": [
+          3840,
+          2260,
+          1920,
+          1130
+        ]
+      }
+    }
+  },
+  "mpv": {
+    "target_s": 185,
+    "warmup_s": 15,
+    "baseline": [
+      {
+        "gpu": 6,
+        "decoder": 0
+      },
+      {
+        "gpu": 10,
+        "decoder": 0
+      },
+      {
+        "gpu": 5,
+        "decoder": 0
+      },
+      {
+        "gpu": 5,
+        "decoder": 0
+      },
+      {
+        "gpu": 8,
+        "decoder": 0
+      },
+      {
+        "gpu": 5,
+        "decoder": 0
+      }
+    ],
+    "playback": {
+      "samples": 171,
+      "elapsed": 170.08,
+      "start": 15.5155,
+      "end": 185.552033,
+      "hwdec": [
+        "nvdec-copy"
+      ],
+      "startup_dropped": 8.0,
+      "total_dropped": 8.0,
+      "cpu": {
+        "mean": 46.53,
+        "p95": 54.0,
+        "n": 171
+      },
+      "gpu": {
+        "mean": 18.99,
+        "p95": 21,
+        "n": 171
+      },
+      "decoder": {
+        "mean": 5.82,
+        "p95": 8,
+        "n": 171
+      },
+      "player_sm": {
+        "mean": 15.85,
+        "p95": 19.0,
+        "n": 165
+      },
+      "player_decoder": {
+        "mean": 4.92,
+        "p95": 5.0,
+        "n": 165
+      },
+      "dropped": 0.0,
+      "decoder_dropped": 0.0,
+      "vo_delayed": 0.0,
+      "clock_abs_ms_p95": 0.04,
+      "reached_target": true
+    },
+    "matched_after_first": 92,
+    "sync": {
+      "flash_count": 93,
+      "beep_count": 93,
+      "unmatched_flashes": 0,
+      "unmatched_beeps": 0,
+      "first_pair_excluded": {
+        "flash_s": 2.4955,
+        "beep_s": 2.4906,
+        "audio_minus_video_ms": -4.89
+      },
+      "median_audio_minus_video_ms": -7.72,
+      "median_absolute_deviation_ms": 4.25,
+      "p95_abs_ms": 17.77,
+      "video_sample_gap_p95_ms": 6.09,
+      "audio_pipe_gap_p95_ms": 5.57,
+      "estimated_sampling_margin_ms": 11.12,
+      "audio_window_ms": 5,
+      "min_luma": 0,
+      "max_luma": 253,
+      "scope": "Audio monitor minus X11 image; positive means audio later. Monitor, compositor and device latency uncalibrated.",
+      "window": {
+        "width": 3840,
+        "height": 2160,
+        "pixel": [
+          1920,
+          1080
+        ]
+      }
+    }
+  },
+  "vlc": {
+    "target_s": 185,
+    "warmup_s": 15,
+    "baseline": [
+      {
+        "gpu": 5,
+        "decoder": 0
+      },
+      {
+        "gpu": 4,
+        "decoder": 0
+      },
+      {
+        "gpu": 5,
+        "decoder": 0
+      },
+      {
+        "gpu": 5,
+        "decoder": 0
+      },
+      {
+        "gpu": 5,
+        "decoder": 0
+      },
+      {
+        "gpu": 5,
+        "decoder": 0
+      }
+    ],
+    "playback": {
+      "samples": 171,
+      "elapsed": 170.22,
+      "start": 15,
+      "end": 185,
+      "hwdec": [],
+      "startup_dropped": 0,
+      "total_dropped": 0,
+      "cpu": {
+        "mean": 162.61,
+        "p95": 199.8,
+        "n": 171
+      },
+      "gpu": {
+        "mean": 10.37,
+        "p95": 13,
+        "n": 171
+      },
+      "decoder": {
+        "mean": 0,
+        "p95": 0,
+        "n": 171
+      },
+      "player_sm": {
+        "mean": 5.5,
+        "p95": 10.0,
+        "n": 115
+      },
+      "displayed": 5117,
+      "dropped": 0,
+      "audio_lost": 0,
+      "audio_played": 7995,
+      "reached_target": true
+    },
+    "matched_after_first": 92,
+    "sync": {
+      "flash_count": 93,
+      "beep_count": 93,
+      "unmatched_flashes": 0,
+      "unmatched_beeps": 0,
+      "first_pair_excluded": {
+        "flash_s": 2.1728,
+        "beep_s": 2.1302,
+        "audio_minus_video_ms": -42.62
+      },
+      "median_audio_minus_video_ms": -21.59,
+      "median_absolute_deviation_ms": 6.66,
+      "p95_abs_ms": 43.89,
+      "video_sample_gap_p95_ms": 5.75,
+      "audio_pipe_gap_p95_ms": 5.55,
+      "estimated_sampling_margin_ms": 10.93,
+      "audio_window_ms": 5,
+      "min_luma": 0,
+      "max_luma": 255,
+      "scope": "Audio monitor minus X11 image; positive means audio later. Monitor, compositor and device latency uncalibrated.",
+      "window": {
+        "width": 3840,
+        "height": 2422,
+        "pixel": [
+          1920,
+          1211
+        ]
+      }
+    }
+  },
+  "auto_185": {
+    "target_s": 185,
+    "warmup_s": 15,
+    "baseline": [
+      {
+        "gpu": 11,
+        "decoder": 0
+      },
+      {
+        "gpu": 14,
+        "decoder": 0
+      },
+      {
+        "gpu": 14,
+        "decoder": 0
+      },
+      {
+        "gpu": 11,
+        "decoder": 0
+      },
+      {
+        "gpu": 11,
+        "decoder": 0
+      },
+      {
+        "gpu": 10,
+        "decoder": 0
+      }
+    ],
+    "playback": {
+      "samples": 171,
+      "elapsed": 170.09,
+      "start": 15.015,
+      "end": 185.31846666666667,
+      "hwdec": [
+        "nvdec-copy"
+      ],
+      "startup_dropped": 7.0,
+      "total_dropped": 7.0,
+      "cpu": {
+        "mean": 107.95,
+        "p95": 122.9,
+        "n": 171
+      },
+      "gpu": {
+        "mean": 26.06,
+        "p95": 29,
+        "n": 171
+      },
+      "decoder": {
+        "mean": 6.4,
+        "p95": 9,
+        "n": 171
+      },
+      "player_sm": {
+        "mean": 12.29,
+        "p95": 24.0,
+        "n": 164
+      },
+      "player_decoder": {
+        "mean": 5.0,
+        "p95": 5.0,
+        "n": 164
+      },
+      "dropped": 0.0,
+      "decoder_dropped": 0.0,
+      "vo_delayed": 0.0,
+      "clock_abs_ms_p95": 0.04,
+      "surface": [
+        3840,
+        2398
+      ],
+      "renderer": "gpu-next",
+      "video_format": "p010",
+      "audio": "pulse",
+      "gamma": "pq",
+      "primaries": "bt.2020",
+      "reached_target": true
+    },
+    "matched_after_first": 91,
+    "sync": {
+      "flash_count": 93,
+      "beep_count": 93,
+      "unmatched_flashes": 1,
+      "unmatched_beeps": 1,
+      "first_pair_excluded": {
+        "flash_s": 7.7064,
+        "beep_s": 7.7046,
+        "audio_minus_video_ms": -1.86
+      },
+      "median_audio_minus_video_ms": -7.6,
+      "median_absolute_deviation_ms": 5.01,
+      "p95_abs_ms": 18.27,
+      "video_sample_gap_p95_ms": 6.19,
+      "audio_pipe_gap_p95_ms": 5.56,
+      "estimated_sampling_margin_ms": 11.15,
+      "audio_window_ms": 5,
+      "min_luma": 0,
+      "max_luma": 253,
+      "scope": "Audio monitor minus X11 image; positive means audio later. Monitor, compositor and device latency uncalibrated.",
+      "window": {
+        "width": 3840,
+        "height": 2560,
+        "pixel": [
+          1920,
+          1247
+        ],
+        "child": [
+          3840,
+          2398,
+          1920,
+          1198
+        ]
+      }
+    }
+  },
+  "auto_long": {
+    "target_s": 478,
+    "warmup_s": 15,
+    "baseline": [
+      {
+        "gpu": 11,
+        "decoder": 0
+      },
+      {
+        "gpu": 14,
+        "decoder": 0
+      },
+      {
+        "gpu": 14,
+        "decoder": 0
+      },
+      {
+        "gpu": 11,
+        "decoder": 0
+      },
+      {
+        "gpu": 11,
+        "decoder": 0
+      },
+      {
+        "gpu": 10,
+        "decoder": 0
+      }
+    ],
+    "playback": {
+      "samples": 464,
+      "elapsed": 463.31,
+      "start": 15.015,
+      "end": 478.1777,
+      "hwdec": [
+        "nvdec-copy"
+      ],
+      "startup_dropped": 7.0,
+      "total_dropped": 7.0,
+      "cpu": {
+        "mean": 112.27,
+        "p95": 127.9,
+        "n": 464
+      },
+      "gpu": {
+        "mean": 26.47,
+        "p95": 32,
+        "n": 464
+      },
+      "decoder": {
+        "mean": 6.11,
+        "p95": 8,
+        "n": 464
+      },
+      "player_sm": {
+        "mean": 8.37,
+        "p95": 21.0,
+        "n": 432
+      },
+      "player_decoder": {
+        "mean": 5.03,
+        "p95": 5.0,
+        "n": 445
+      },
+      "dropped": 0.0,
+      "decoder_dropped": 0.0,
+      "vo_delayed": 0.0,
+      "clock_abs_ms_p95": 0.04,
+      "surface": [
+        3840,
+        2398
+      ],
+      "renderer": "gpu-next",
+      "video_format": "p010",
+      "audio": "pulse",
+      "gamma": "pq",
+      "primaries": "bt.2020",
+      "reached_target": true
+    },
+    "matched_after_first": 238,
+    "sync": {
+      "flash_count": 240,
+      "beep_count": 239,
+      "unmatched_flashes": 1,
+      "unmatched_beeps": 0,
+      "first_pair_excluded": {
+        "flash_s": 7.7064,
+        "beep_s": 7.7046,
+        "audio_minus_video_ms": -1.86
+      },
+      "median_audio_minus_video_ms": -7.19,
+      "median_absolute_deviation_ms": 5.45,
+      "p95_abs_ms": 19.65,
+      "video_sample_gap_p95_ms": 6.21,
+      "audio_pipe_gap_p95_ms": 5.57,
+      "estimated_sampling_margin_ms": 11.18,
+      "audio_window_ms": 5,
+      "min_luma": 0,
+      "max_luma": 253,
+      "scope": "Audio monitor minus X11 image; positive means audio later. Monitor, compositor and device latency uncalibrated.",
+      "window": {
+        "width": 3840,
+        "height": 2560,
+        "pixel": [
+          1920,
+          1247
+        ],
+        "child": [
+          3840,
+          2398,
+          1920,
+          1198
+        ]
+      }
+    }
+  }
+}

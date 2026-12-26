@@ -1,0 +1,194 @@
+--- a/crates/auto-ui-runtime/src/ui/mpv/engine.rs
++++ b/crates/auto-ui-runtime/src/ui/mpv/engine.rs
+@@ -153,8 +153,18 @@
+     ///
+     /// 需要别的选项时用 [`Self::new_with_options`]。
+     pub fn new() -> Result<Self, MpvUnavailable> {
++        // The embedded SW render API needs CPU-accessible frames. A direct
++        // GPU surface (nvdec, vaapi) cannot be handed to this renderer.
++        let request = std::env::var("AUTO_VIDEO_HWDEC").unwrap_or_default();
++        let hwdec = match request.as_str() {
++            "nvdec-copy" | "vaapi-copy" | "vdpau-copy" | "no" => request.as_str(),
++            _ => "auto-copy",
++        };
+         Self::new_with_options(&[
+             ("vo", "libmpv"),
++            ("hwdec", hwdec),
++            ("framedrop", "vo"),
++            ("video-sync", "audio"),
+             ("terminal", "no"),
+             ("msg-level", "all=error"),
+         ])
+@@ -625,9 +635,6 @@
+     /// 先 `mpv_render_context_free()`，再 `mpv_terminate_destroy()`。
+     /// 反序是 UB，故这个顺序无法由调用方改写。
+     fn drop(&mut self) {
+-        if crate::ui::sched_diag::media_diag() {
+-            eprintln!("[p115 media] mpv engine dropped (terminate_destroy)");
+-        }
+         let sym = self.api.symbols;
+ 
+         // 旧版（API < 1.105）才有「render 必须与 create 同线程」的约束
+@@ -655,6 +662,9 @@
+             unsafe { (sym.terminate_destroy)(self.handle) };
+             self.handle = std::ptr::null_mut();
+         }
++        if crate::ui::sched_diag::media_diag() {
++            eprintln!("[p115 media] mpv engine dropped (terminate_destroy)");
++        }
+     }
+ }
+ 
+--- a/crates/auto-ui-runtime/src/ui/mpv/widget.rs
++++ b/crates/auto-ui-runtime/src/ui/mpv/widget.rs
+@@ -546,7 +546,7 @@
+         //
+         // 注意顺序：**先 apply/poll 再由 channel 取帧**，这样 seek/暂停这一类
+         // 下行在同一帧内就生效，不会多显示一帧旧状态。
+-        let drained = with_runtime(self.id, |rt| {
++        with_runtime(self.id, |rt| {
+             let Some(engine) = rt.engine.as_ref() else {
+                 if let Some([resource_id, resource_revision]) = &self.down.identity {
+                     let source = self.down.src.as_deref().unwrap_or_default();
+@@ -563,7 +563,7 @@
+                     }
+                     rt.observation = Some(observation);
+                 }
+-                return Vec::new();
++                return;
+             };
+             let previous_source = rt.contract.applied().src.clone();
+             let previous_identity = rt.contract.applied().identity.clone();
+@@ -599,20 +599,16 @@
+             if rt.contract.applied().src.as_deref() == Some("") {
+                 engine.discard_frame();
+                 pipeline.targets.remove(&self.id);
+-                return Vec::new();
++                return;
+             }
+             rt.pending.extend(events);
+             // 只在这帧真有新帧可渲染时才推进（`has_new_frame` 来自
+             // ADVANCED_CONTROL，是 T-15 实测的生产形状）。
+             if rt.contract.applied().identity.is_some() && !rt.contract.has_current_frame_source() {
+                 engine.discard_frame();
+-                return Vec::new();
++                return;
+             }
+             if engine.has_new_frame() {
+-                // PLAN-115 diagnostic (off by default): a decoded frame reached the surface.
+-                if crate::ui::sched_diag::media_diag() {
+-                    eprintln!("[p115 media] new frame presented");
+-                }
+                 let (gw, gh) = (w, h);
+                 pipeline.ensure_target(device, queue, self.id, gw, gh);
+                 if let Some(targets) = pipeline.targets.get_mut(&self.id) {
+@@ -636,12 +632,23 @@
+                         }
+                         targets.failures += 1;
+                     }
++                    if matches!(out, super::channel::FrameOutcome::Submitted) {
++                        if crate::ui::sched_diag::media_diag() {
++                            eprintln!("[p115 media] new frame presented");
++                        }
++                        if let Some(m) = &mut targets.metrics {
++                            m.submit();
++                        }
++                    }
+                     targets.last_outcome = Some(out);
+                 }
+             }
+-            rt.pending.clone()
++            if let Some(target) = pipeline.targets.get_mut(&self.id) {
++                if let Some(m) = &mut target.metrics {
++                    m.sample(engine, target.size, target.transfer, target.channel.stats(), target.failures);
++                }
++            }
+         });
+-        let _ = drained;
+     }
+ 
+     fn draw(
+@@ -674,6 +681,7 @@
+     size: (u32, u32),
+     channel: VideoFrameChannel,
+     transfer: VideoTransfer,
++    metrics: Option<PlaybackMetrics>,
+     transfer_probe: Option<(u64, std::time::Instant)>,
+     hdr_enabled: bool,
+     bind_group: Option<iced_wgpu::wgpu::BindGroup>,
+@@ -682,6 +690,51 @@
+     last_outcome: Option<super::channel::FrameOutcome>,
+     /// 上屏失败计数（只报第一次，避免每帧刷屏）。
+     failures: u64,
++}
++
++/// Diagnostics are opt-in. No paths, titles or URLs are logged. "submitted"
++/// counts successful texture uploads, not the monitor's physical scanouts.
++#[derive(Default)]
++struct PlaybackMetrics {
++    last_sample: Option<std::time::Instant>,
++    last_upload: Option<std::time::Instant>,
++    max_gap_ms: f64,
++}
++
++impl PlaybackMetrics {
++    fn submit(&mut self) {
++        let now = std::time::Instant::now();
++        if let Some(prev) = self.last_upload.replace(now) {
++            self.max_gap_ms = self.max_gap_ms.max(now.duration_since(prev).as_secs_f64() * 1000.);
++        }
++    }
++
++    fn sample(&mut self, engine: &MpvEngine, size: (u32, u32), transfer: VideoTransfer,
++              stats: &super::channel::FrameChannelStats, failures: u64) {
++        let now = std::time::Instant::now();
++        if self.last_sample.is_some_and(|last| now.duration_since(last).as_millis() < 500) {
++            return;
++        }
++        self.last_sample = Some(now);
++        let info = serde_json::json!({
++            "time": engine.get_f64("time-pos"),
++            "avsync": engine.get_f64("avsync"),
++            "audio": engine.get_string("current-ao"),
++            "hwdec": engine.get_string("hwdec-current"),
++            "video_format": engine.get_string("video-params/pixelformat"),
++            "gamma": engine.get_string("video-params/gamma"),
++            "primaries": engine.get_string("video-params/primaries"),
++            "mapping": format!("{transfer:?}"),
++            "surface": size,
++            "dropped": engine.get_f64("frame-drop-count"),
++            "decoder_dropped": engine.get_f64("decoder-frame-drop-count"),
++            "submitted": stats.submitted,
++            "upload_dropped": stats.dropped_no_slot + stats.dropped_stale,
++            "render_errors": failures,
++            "max_gap_ms": std::mem::take(&mut self.max_gap_ms),
++        });
++        eprintln!("[auto-video] {info}");
++    }
+ }
+ 
+ // Values must match the WGSL instance indices in present.rs.
+@@ -793,6 +846,7 @@
+                 size: (width, height),
+                 channel,
+                 transfer: VideoTransfer::Sdr,
++                metrics: (std::env::var("AUTO_VIDEO_METRICS").as_deref() == Ok("1")).then(PlaybackMetrics::default),
+                 transfer_probe: None,
+                 hdr_enabled: std::env::var("AUTO_VIDEO_HDR").as_deref() != Ok("off"),
+                 bind_group: Some(bind_group),
+--- a/crates/auto-ui-runtime/src/ui/mpv/channel.rs
++++ b/crates/auto-ui-runtime/src/ui/mpv/channel.rs
+@@ -431,8 +431,11 @@
+                 return Some(i);
+             }
+         }
+-        // 都在途：定向等一个，带超时。
+-        for i in 0..self.slots.len() {
++        // Reclaim the oldest in-flight submission first. Starting at
++        // slot zero every time serializes uploads after the ring fills.
++        let first = self.stats.submitted as usize % self.slots.len();
++        for offset in 0..self.slots.len() {
++            let i = (first + offset) % self.slots.len();
+             let Some(idx) = self.slots[i].last_submit.clone() else {
+                 continue;
+             };
